@@ -242,6 +242,10 @@ public actor SpotifyClient {
                            query: [URLQueryItem(name: "state", value: on ? "true" : "false")] + Self.deviceQuery(deviceID))
     }
 
+    public func skipToNext(deviceID: String? = nil) async throws {
+        _ = try await send("POST", "me/player/next", query: Self.deviceQuery(deviceID))
+    }
+
     // MARK: - 요청 공통
 
     /// 인증 헤더를 붙여 보낸다. 401이면 토큰을 한 번 갱신해 재시도한다.

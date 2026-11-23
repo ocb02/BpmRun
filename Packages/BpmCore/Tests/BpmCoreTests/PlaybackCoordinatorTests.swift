@@ -8,6 +8,7 @@ actor MockPlaybackController: PlaybackController {
         case play(String)
         case enqueue(String)
         case state
+        case skip
     }
 
     private(set) var calls: [Call] = []
@@ -31,6 +32,8 @@ actor MockPlaybackController: PlaybackController {
         if let stateError { throw stateError }
         return nextState
     }
+
+    func skipToNext() async throws { calls.append(.skip) }
 
     var enqueues: [String] {
         calls.compactMap { if case let .enqueue(uri) = $0 { uri } else { nil } }
@@ -158,6 +161,30 @@ struct PlaybackCoordinatorTests {
         #expect(await coordinator.tick().nextDelaySec == 5)
         await mock.set(stateError: PlaybackError.rateLimited(retryAfterSec: nil))
         #expect(await coordinator.tick().nextDelaySec == 5)
+    }
+
+    @Test("시연용 바로 넘기기: 목표 밴드 곡을 큐에 넣은 뒤 건너뛴다, 실패하면 건너뛰지 않는다")
+    func skipToTarget() async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await coordinator.setTarget(fast)
+        try await coordinator.skipToTarget()
+        #expect(await mock.calls.suffix(2) == [.enqueue("spotify:playlist:fast"), .skip])
+
+        await mock.set(enqueueError: PlaybackError.noActiveDevice)
+        await #expect(throws: PlaybackError.noActiveDevice) { try await coordinator.skipToTarget() }
+        #expect(await mock.calls.last == .skip)  // 새 skip이 추가되지 않음
+        #expect(await coordinator.status == .noActiveDevice)
+    }
+
+    @Test("틱 결과에 재생 상태를 담아 화면이 쓸 수 있게 한다")
+    func tickCarriesState() async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await mock.set(state: playing("a", progress: 10_000))
+        #expect(await coordinator.tick().state?.trackName == "a")
     }
 
     @Test("일시정지 중에는 큐에 넣지 않는다")

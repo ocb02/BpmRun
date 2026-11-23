@@ -37,6 +37,31 @@ public struct BpmBand: Sendable, Identifiable, Equatable, Codable {
     }
 }
 
+extension BpmBand {
+    /// 빈틈없이 이어진 밴드 (낮은 BPM 순). 플레이리스트를 만들 때 쓰는 구간이다.
+    /// 경계는 이웃한 존별 목표 케이던스의 중간값. 양 끝은 목표 ± `edgeMargin`.
+    /// 예: 기준 165 → 155–161 / 162–168 / 169–174 / 175–179 / 180–185
+    public static func contiguousBands(
+        baselineCadence: Double,
+        params: SelectionParams = SelectionParams(),
+        edgeMargin: Int = 3
+    ) -> [BpmBand] {
+        let centers = Zone.allCases.map { baselineCadence * params.cadenceMultiplier(for: $0) }.sorted()
+        return centers.indices.map { i in
+            let low = i == 0
+                ? roundHalfUp(centers[i]) - edgeMargin
+                : Int(((centers[i - 1] + centers[i]) / 2).rounded(.up))
+            let high = i == centers.count - 1
+                ? roundHalfUp(centers[i]) + edgeMargin
+                : Int(((centers[i] + centers[i + 1]) / 2).rounded(.up)) - 1
+            return BpmBand(id: "band\(i + 1)", lowBpm: low, highBpm: high)
+        }
+    }
+
+    /// 화면 표시용 "155–161".
+    public var rangeText: String { "\(lowBpm)–\(highBpm)" }
+}
+
 extension Array where Element == BpmBand {
     /// 목표 BPM을 포함하는 밴드, 없으면 가장 가까운 밴드의 인덱스. 동률이면 낮은 쪽.
     func nearestIndex(to targetBpm: Double) -> Int {

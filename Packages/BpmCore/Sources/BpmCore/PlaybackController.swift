@@ -48,4 +48,6 @@ public protocol PlaybackController: AnyObject, Sendable {
     func enqueueNext(fromPlaylist uri: String) async throws
     /// 현재 재생 상태. 활성 기기가 없으면 nil.
     func state() async throws -> PlaybackState?
+    /// 지금 곡을 건너뛰고 큐의 다음 곡으로. 발표 시연에서 곡 끝을 기다리지 않을 때 쓴다.
+    func skipToNext() async throws
 }

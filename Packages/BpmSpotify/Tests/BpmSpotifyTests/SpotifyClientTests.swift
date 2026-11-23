@@ -87,6 +87,15 @@ struct SpotifyClientTests {
         #expect((body["offset"] as? [String: String])?["uri"] == "spotify:track:a")
     }
 
+    @Test("다음 곡: POST /me/player/next")
+    func skipNext() async throws {
+        let stub = StubTransport()
+        stub.on("POST /v1/me/player/next", .init(status: 204, body: ""))
+        let (client, _) = TestData.client(stub)
+        try await SpotifyPlaybackController(client: client).skipToNext()
+        #expect(stub.requests("POST /v1/me/player/next").count == 1)
+    }
+
     @Test("큐 추가: uri를 쿼리로 보낸다")
     func queue() async throws {
         let stub = StubTransport()

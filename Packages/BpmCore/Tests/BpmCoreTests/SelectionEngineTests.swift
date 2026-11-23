@@ -26,6 +26,15 @@ struct ZoneAndBandTests {
         #expect(roundHalfUp(170.56) == 171)
     }
 
+    @Test("빈틈없는 밴드: 기준 165 → 플레이리스트 구간표와 같다")
+    func contiguousBands() {
+        let bands = BpmBand.contiguousBands(baselineCadence: 165)
+        #expect(bands.map(\.rangeText) == ["155–161", "162–168", "169–174", "175–179", "180–185"])
+        for (a, b) in zip(bands, bands.dropFirst()) {
+            #expect(b.lowBpm == a.highBpm + 1)
+        }
+    }
+
     @Test func bandsRelativeToBaseline() {
         let bands = BpmBand.defaultBands(baselineCadence: 164)
         #expect(bands.map { [$0.lowBpm, $0.highBpm] } == [[155, 159], [162, 166], [169, 173], [173, 177], [178, 182]])

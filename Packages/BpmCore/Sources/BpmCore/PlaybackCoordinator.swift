@@ -47,6 +47,8 @@ public actor PlaybackCoordinator {
         public let enqueuedBandID: String?
         /// 다음 폴링까지 기다릴 시간.
         public let nextDelaySec: Double
+        /// 이번 틱에 읽은 재생 상태 (화면 표시용). 읽지 못했으면 nil.
+        public var state: PlaybackState? = nil
     }
 
     public let settings: Settings
@@ -106,7 +108,8 @@ public actor PlaybackCoordinator {
             consecutiveFailures = 0
             guard state.isPlaying else {
                 status = .paused
-                return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: settings.pollIntervalSec)
+                return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: settings.pollIntervalSec,
+                                  state: state)
             }
 
             var enqueued: String?
@@ -122,7 +125,8 @@ public actor PlaybackCoordinator {
                 handledTrackURI = track
             }
             status = .playing(trackName: state.trackName, targetBandID: target.id)
-            return TickResult(status: status, enqueuedBandID: enqueued, nextDelaySec: settings.pollIntervalSec)
+            return TickResult(status: status, enqueuedBandID: enqueued, nextDelaySec: settings.pollIntervalSec,
+                              state: state)
         } catch {
             consecutiveFailures += 1
             let backoff = min(settings.minBackoffSec * pow(2, Double(consecutiveFailures - 1)), settings.maxBackoffSec)
@@ -135,6 +139,20 @@ public actor PlaybackCoordinator {
             }
             status = Self.status(for: error, retryAfter: delay)
             return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: delay)
+        }
+    }
+
+    /// 발표 시연용: 곡 끝을 기다리지 않고 지금 목표 밴드의 곡으로 바로 넘어간다.
+    /// 목표 밴드 곡을 큐에 넣고 다음 곡으로 건너뛴다. 큐 추가가 실패하면 건너뛰지 않는다.
+    public func skipToTarget() async throws {
+        guard let target, let uri = target.playlistURI else { throw PlaybackError.emptyPlaylist(uri: "") }
+        do {
+            try await controller.enqueueNext(fromPlaylist: uri)
+            try await controller.skipToNext()
+            handledTrackURI = nil
+        } catch {
+            status = Self.status(for: error, retryAfter: settings.minBackoffSec)
+            throw error
         }
     }
 

@@ -11,3 +11,6 @@ xcuserdata/
 # Python
 __pycache__/
 *.pyc
+
+# 아이폰 앱 Client ID (scripts/generate-secrets.sh 가 생성)
+BpmRun/BpmRun/Secrets.swift

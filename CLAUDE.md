@@ -10,13 +10,21 @@
 
 ```
 CLAUDE.md
+scripts/              ← generate-secrets.sh: .env → BpmRun/BpmRun/Secrets.swift (Spotify Client ID)
 prototype/            ← 1주차 Python 선곡 로직 프로토타입 (파라미터 확정용, 표준 라이브러리만)
 fixtures/             ← Python이 내보낸 시나리오 CSV + 기대 결정 JSON. Swift 대조 기준
 Packages/BpmCore/     ← 플랫폼 독립 Swift Package (선곡 엔진·재생 전환 코디네이터·프로토콜). Foundation만 import
 Packages/BpmSpotify/  ← Spotify Web API 연동 (PKCE·토큰·엔드포인트·PlaybackController 구현). Spotify 코드는 여기만
-BpmRun-iOS/           ← (예정) 아이폰 앱 타겟
-BpmRun-watchOS/       ← (예정) 워치 앱 타겟
+BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
+  BpmRun.xcodeproj/   ← project.xcproj는 Xcode 27의 텍스트 형식. 타겟·패키지·Capabilities는 Xcode GUI로 바꾼다
+  BpmRun/             ← 아이폰 앱 타겟 소스 (폴더 동기화 — 파일을 넣으면 자동 포함)
+                         AppModel(상태) · SimulationView · HistoryView · SettingsView · PlaylistMappingView · Theme
+                         Secrets.swift ← scripts/generate-secrets.sh 가 .env로 생성. git 제외
+  BpmRun Watch App/   ← 워치 앱 타겟 소스 (폴더 동기화)
 ```
+
+번들 ID: `com.gimgyeonghyeon.BpmRun` (워치: `.watchkitapp`). 서명: 무료 Personal Team, 자동 서명.
+무료 계정이라 기기 설치는 7일마다 만료된다 — 발표 1~2일 전 반드시 재설치.
 
 ## 핵심 구조
 
@@ -34,6 +42,14 @@ BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 
 시뮬레이션 모드: [폰] SimulatedProvider → SelectionEngine → 같은 재생 경로
 ```
+
+## 제품 범위 (2026-11-23 사용자 결정)
+
+- 앱이 하는 일은 하나: **달린다 → 심박수를 잰다 → 그에 맞는 노래를 내 플레이리스트에서 고른다**
+- 러닝 모드 선택 없음. 항상 `RunMode.free`. `zone2Hold`·`interval`은 엔진·테스트에 남아 있으나 앱 UI에서 쓰지 않는다
+- 노래로 페이스를 유도하는 기능, 존 변경 알림·햅틱은 만들지 않는다
+- **화면에 "존", "Z1~Z5", "역치", "템포" 같은 용어를 쓰지 않는다.** 심박수 숫자와 노래 BPM만 보여준다
+- 화면 디자인 기준: 목업 https://claude.ai/artifact/CcDTAUkNg5inSvdXN6nWGx (어두운 배경, 아이폰 5개·워치 2개 화면)
 
 ## 설계 원칙
 
@@ -53,7 +69,14 @@ BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 ## 기술 스택
 
 - Swift / SwiftUI, async-await (콜백 혼용 금지)
-- 최소 지원: watchOS 10+ / iOS 17+ (실기기 버전 확인 전 가정값)
+- 앱 배포 대상: **iOS 17.0 / watchOS 26.6** (실기기: iPhone 15 = iOS 26.6.2, Apple Watch Series 7 = watchOS 26.6.1).
+  Xcode 27.2 템플릿 기본값 27.2로 두면 실기기에 설치되지 않는다. 패키지는 iOS 17 / watchOS 10부터 지원
+  - Apple Watch Series 7이 watchOS 27을 받지 못할 수 있으니 watchOS 26 API 안에서 작성한다
+- 프로젝트 설정 (2026-11-23, Xcode GUI로 설정 완료)
+  - 패키지: BpmSpotify → 아이폰 타겟 (BpmCore는 의존성으로 함께 import 가능), BpmCore → 워치 타겟
+  - 워치: HealthKit (`BpmRun Watch App/BpmRun Watch App.entitlements`), `WKBackgroundModes = workout-processing` (`BpmRun-Watch-App-Info.plist`)
+  - 아이폰: URL 스킴 `bpmrun` (`BpmRun/Info.plist`) — Spotify 로그인 콜백
+  - 아직 없음: HealthKit 사용 목적 문구(`NSHealthShareUsageDescription`·`NSHealthUpdateUsageDescription`). 권한 요청 코드를 넣을 때 함께 추가해야 한다 (없으면 크래시)
 - 의존성: Swift Package Manager만. CocoaPods 쓰지 않는다
 - Spotify: **Web API 직접 호출 + PKCE**. iOS SDK는 쓰지 않는다
 
@@ -85,6 +108,8 @@ BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 ## 비밀 정보
 
 - `.env`는 절대 커밋하지 않는다. `.env.example`만 커밋한다
+- 아이폰 앱은 `BpmRun/BpmRun/Secrets.swift`(git 제외)에서 Client ID를 읽는다. 처음 빌드 전·`.env` 변경 후
+  `sh scripts/generate-secrets.sh` 실행. 값을 출력하지 않는다
 - 액세스·리프레시 토큰은 Keychain에 저장한다. UserDefaults 금지
 - 로그에 토큰을 출력하지 않는다
 
@@ -100,7 +125,7 @@ cd prototype && python3 -m unittest discover -s tests -t .         # Python
   - 30분 표준 러닝 시나리오 → 플레이리스트 전환 5~10회
   - 경계 진동 시나리오 → 전환 2회 이하
   - 급변 시나리오 → 전환까지 2분 이내
-  - Zone 2 유지 모드 → 심박 상승 시 목표 BPM이 **낮아짐** (반대 방향 유도)
+  - Zone 2 유지 모드 → 심박 상승 시 목표 BPM이 **낮아짐** (엔진 회귀 테스트로만 유지. 앱에서는 쓰지 않음)
   - `fixtures/`의 모든 케이스에서 Swift와 Python의 결정이 샘플 단위로 일치
 - `WorkoutProvider`는 실기기 러닝으로만 검증된다.
   시뮬레이터의 심박수는 가짜값이므로 신뢰하지 말 것
@@ -111,4 +136,7 @@ cd prototype && python3 -m unittest discover -s tests -t .         # Python
 - Xcode GUI 작업(타겟 생성, Capabilities, 서명)은 사람이 한다.
   필요하면 무엇을 설정해야 하는지 알려줄 것
 - 빌드는 `xcodebuild`로 확인 가능. 실기기 설치는 사람이 한다
+- 화면 확인은 iOS 시뮬레이터(iPhone 18 Pro)로 직접 실행해 스크린샷으로 본다. Spotify 로그인은 사용자 계정이라 하지 않는다
+  예: `cd BpmRun && xcodebuild -project BpmRun.xcodeproj -scheme "BpmRun Watch App" -destination "generic/platform=watchOS" CODE_SIGNING_ALLOWED=NO build`
+- 앱 타겟은 Swift 5 모드 + 기본 MainActor 격리(Xcode 27 템플릿 기본값). 패키지는 Swift 6 모드
 - 파라미터나 설계가 애매하면 추측하지 말고 물어볼 것
