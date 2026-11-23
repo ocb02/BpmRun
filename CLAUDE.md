@@ -12,7 +12,8 @@
 CLAUDE.md
 prototype/            ← 1주차 Python 선곡 로직 프로토타입 (파라미터 확정용, 표준 라이브러리만)
 fixtures/             ← Python이 내보낸 시나리오 CSV + 기대 결정 JSON. Swift 대조 기준
-Packages/BpmCore/     ← 플랫폼 독립 Swift Package (선곡 엔진·프로토콜). Foundation만 import
+Packages/BpmCore/     ← 플랫폼 독립 Swift Package (선곡 엔진·재생 전환 코디네이터·프로토콜). Foundation만 import
+Packages/BpmSpotify/  ← Spotify Web API 연동 (PKCE·토큰·엔드포인트·PlaybackController 구현). Spotify 코드는 여기만
 BpmRun-iOS/           ← (예정) 아이폰 앱 타겟
 BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 ```
@@ -61,11 +62,15 @@ BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 - `GET /audio-features`, `GET /audio-analysis`, `GET /recommendations`는
   **2024년 11월부터 신규 앱에 차단됐다 (403).** 호출 코드를 작성하지 말 것.
   곡 BPM은 사용자가 미리 만든 플레이리스트로 대체한다.
-- 사용 가능: `/me/player/play`, `/me/player/queue`, `/me/player`,
-  `/me/player/devices`, `/me/playlists`
+- 사용 가능: `/me/player/play`, `/me/player/queue`, `/me/player`, `/me/player/shuffle`,
+  `/me/player/devices`, `/me/playlists`, `/playlists/{id}/items`, `/me`
 - 재생 제어는 Premium 계정 + 활성 기기 필요
 - `GET /me/player` 폴링은 5~10초 간격. 429 시 `Retry-After` 준수, 지수 백오프
-- 곡 중간에 `play`로 끊지 않는다. 종료 15~20초 전에 다음 밴드 곡을 큐에 넣는다
+- 곡 중간에 `play`로 끊지 않는다. 종료 20초 전에 다음 밴드 곡을 큐에 넣는다 (`PlaybackCoordinator`)
+  - 큐에 넣은 곡이 끝나면 원래 컨텍스트로 돌아가므로, 목표 밴드가 컨텍스트와 다른 동안은 곡마다 한 곡씩 넣는다
+- 2026-02 개발 모드 변경: 곡 목록은 `GET /playlists/{id}/items` (항목 키 `item`).
+  **내가 소유하거나 공동작업하는 플레이리스트만** 곡 목록을 읽을 수 있다. 팔로우한 공개 플레이리스트는 403
+- `GET /me`의 `product` 필드가 사라졌다 → Premium 여부는 재생 API의 `PREMIUM_REQUIRED` 오류로 판단
 
 ## 하지 말 것
 
@@ -86,7 +91,8 @@ BpmRun-watchOS/       ← (예정) 워치 앱 타겟
 ## 테스트
 
 ```bash
-cd Packages/BpmCore && swift test                                  # Swift
+cd Packages/BpmCore && swift test                                  # 선곡 엔진·코디네이터
+cd Packages/BpmSpotify && swift test                               # Spotify 연동 (가짜 네트워크)
 cd prototype && python3 -m unittest discover -s tests -t .         # Python
 ```
 

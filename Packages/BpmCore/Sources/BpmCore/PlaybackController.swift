@@ -5,24 +5,44 @@ public struct PlaybackState: Sendable, Equatable {
     public let progressMs: Int
     public let durationMs: Int
     public let trackName: String?
+    /// 지금 재생 중인 곡. 같은 곡에 큐를 두 번 넣지 않으려고 쓴다.
+    public let trackURI: String?
+    /// 재생 컨텍스트(플레이리스트) URI. 큐에 넣은 곡이 재생 중이어도 원래 컨텍스트가 남는다.
+    public let contextURI: String?
 
-    public init(isPlaying: Bool, progressMs: Int, durationMs: Int, trackName: String?) {
+    public init(isPlaying: Bool, progressMs: Int, durationMs: Int, trackName: String?,
+                trackURI: String? = nil, contextURI: String? = nil) {
         self.isPlaying = isPlaying
         self.progressMs = progressMs
         self.durationMs = durationMs
         self.trackName = trackName
+        self.trackURI = trackURI
+        self.contextURI = contextURI
     }
 
     public var remainingMs: Int { max(durationMs - progressMs, 0) }
 }
 
-/// 재생 제어. Spotify 전용 코드는 이 프로토콜 뒤(`SpotifyPlaybackController`, iOS 타겟)에 둔다.
+/// 재생 제어 구현체가 던지는 공통 오류. Spotify 전용 오류는 구현체 안에서 이걸로 바꾼다.
+public enum PlaybackError: Error, Sendable, Equatable {
+    /// 재생 가능한 기기가 없다 → "Spotify에서 재생을 먼저 시작하세요"
+    case noActiveDevice
+    /// 레이트 리밋. 서버가 알려준 대기 시간(초), 없으면 nil.
+    case rateLimited(retryAfterSec: Double?)
+    /// 토큰 갱신 실패 → 재로그인 필요
+    case authorizationRequired
+    /// Premium 계정이 아니다
+    case premiumRequired
+    /// 플레이리스트에서 재생할 곡을 찾지 못했다 (비어 있거나 내 플레이리스트가 아님)
+    case emptyPlaylist(uri: String)
+}
+
+/// 재생 제어. Spotify 전용 코드는 이 프로토콜 뒤(`BpmSpotify` 패키지)에 둔다.
 /// Spotify API 정책이 자주 바뀌므로 다른 서비스로 교체할 수 있어야 한다.
 ///
-/// 전환 규칙: 곡 중간에 `play`로 끊지 않는다. `state()`로 남은 시간을 보고
-/// 종료 15~20초 전에 `enqueueNext`로 다음 밴드의 곡을 넣는다.
-public protocol PlaybackController: AnyObject {
-    /// 플레이리스트 재생 시작 (세션 첫 곡).
+/// 전환 규칙은 `PlaybackCoordinator`가 정한다: 곡 중간에 끊지 않고, 종료 직전에 다음 곡을 큐에 넣는다.
+public protocol PlaybackController: AnyObject, Sendable {
+    /// 플레이리스트를 컨텍스트로 재생 시작 (세션 첫 곡).
     func play(playlistURI: String) async throws
     /// 해당 플레이리스트에서 곡 하나를 골라 큐에 추가한다.
     func enqueueNext(fromPlaylist uri: String) async throws
