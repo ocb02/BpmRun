@@ -1,0 +1,13 @@
+.env
+.DS_Store
+
+# Xcode / SwiftPM
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.build/
+.swiftpm/
+
+# Python
+__pycache__/
+*.pyc
