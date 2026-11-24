@@ -1,17 +1,13 @@
-//
-//  BpmRunApp.swift
-//  BpmRun Watch App
-//
-//  Created by 김경현 on 11/23/26.
-//
-
 import SwiftUI
 
 @main
-struct BpmRun_Watch_AppApp: App {
+struct BpmRunWatchApp: App {
+    @State private var workout = WorkoutManager(bridge: WatchBridge())
+
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .environment(workout)
         }
     }
 }

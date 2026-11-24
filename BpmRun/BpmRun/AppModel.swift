@@ -33,8 +33,12 @@ struct HeartPoint: Identifiable, Equatable {
 final class AppModel {
     // MARK: - 설정 (토큰이 아니므로 UserDefaults에 둔다)
 
-    var hrMax: Double { didSet { defaults.set(hrMax, forKey: Keys.hrMax) } }
-    var baselineCadence: Double { didSet { defaults.set(baselineCadence, forKey: Keys.cadence) } }
+    var hrMax: Double {
+        didSet { defaults.set(hrMax, forKey: Keys.hrMax); pushSettingsToWatch() }
+    }
+    var baselineCadence: Double {
+        didSet { defaults.set(baselineCadence, forKey: Keys.cadence); pushSettingsToWatch() }
+    }
     private(set) var mappings: [PlaylistChoice?]
 
     static let bandCount = 5
@@ -56,6 +60,8 @@ final class AppModel {
     private let spotifyConfig: SpotifyAppConfig
     private let client: SpotifyClient?
     private let playback: SpotifyPlaybackController?
+    /// 아이폰·워치가 같은 로그인을 나눠 쓴다. 여기서 저장(로그인·갱신)되면 워치로 보낸다.
+    private let tokenStore = SyncingTokenStore(base: KeychainTokenStore())
     private(set) var isLoggedIn = false
     private(set) var myPlaylists: [SpotifyPlaylist] = []
     private(set) var isLoadingPlaylists = false
@@ -63,7 +69,15 @@ final class AppModel {
 
     var canUseSpotify: Bool { isLoggedIn && mappedCount > 0 }
 
-    // MARK: - 시뮬레이션
+    // MARK: - 러닝 (시뮬레이션 또는 워치)
+
+    enum RunSource { case simulation, watch }
+
+    /// 지금 진행 중인 러닝의 심박수 출처. 진행 중이 아니면 nil.
+    private(set) var runSource: RunSource?
+    var isWatchRun: Bool { runSource == .watch }
+    private(set) var isWatchPaused = false
+    private let watchBridge = PhoneWatchBridge()
 
     /// 시나리오 시간을 이만큼 빨리 감는다. 엔진이 보는 시간은 실제 러닝과 같은 5초 간격이다.
     let simulationSpeed: Double = 10
@@ -115,14 +129,50 @@ final class AppModel {
         spotifyConfig = config
         hasSpotifyConfig = !config.clientID.isEmpty
         if hasSpotifyConfig {
-            let client = SpotifyClient(config: config)
+            let client = SpotifyClient(config: config, store: tokenStore)
             self.client = client
             self.playback = SpotifyPlaybackController(client: client)
         } else {
             self.client = nil
             self.playback = nil
         }
+        watchBridge.onEvent = { [weak self] event in self?.handleWatch(event) }
+        watchBridge.onToken = { [weak self] data in self?.receiveTokenFromWatch(data) }
+        let sendToken: @MainActor (Data) -> Void = { [weak watchBridge] data in watchBridge?.send(token: data) }
+        tokenStore.onSave = { token in
+            let data = token.flatMap { try? JSONEncoder().encode($0) } ?? Data()
+            Task { @MainActor in sendToken(data) }
+        }
+        pushSettingsToWatch()
         Task { await refreshLoginState() }
+    }
+
+    /// 지금 토큰을 워치에 보낸다 (앱 시작 시 한 번 — 이전에 로그인해 둔 경우).
+    private func sendCurrentTokenToWatch() {
+        guard let token = (try? tokenStore.load()) ?? nil, let data = try? JSONEncoder().encode(token) else { return }
+        watchBridge.send(token: data)
+    }
+
+    /// 워치가 갱신한 토큰. 더 새것일 때만 받는다.
+    private func receiveTokenFromWatch(_ data: Data) {
+        if data.isEmpty {
+            try? tokenStore.adoptLogout()
+            isLoggedIn = false
+        } else if let token = try? JSONDecoder().decode(SpotifyToken.self, from: data) {
+            _ = try? tokenStore.adopt(token)
+        }
+    }
+
+    /// 워치가 러닝 시작 시 읽을 설정. Spotify를 쓸 수 있으면 플레이리스트가 연결된 밴드만 보낸다.
+    private func pushSettingsToWatch() {
+        let all = bands
+        let usable = canUseSpotify ? all.filter { $0.playlistURI != nil } : all
+        watchBridge.send(settings: RunSettings(
+            hrMax: hrMax, baselineCadence: baselineCadence,
+            bands: usable.map {
+                RunSettings.Band(id: $0.id, lowBpm: $0.lowBpm, highBpm: $0.highBpm, playlistURI: $0.playlistURI)
+            },
+            spotifyClientID: canUseSpotify ? spotifyConfig.clientID : nil))
     }
 
     // MARK: - Spotify 로그인
@@ -130,6 +180,8 @@ final class AppModel {
     func refreshLoginState() async {
         guard let client else { return }
         isLoggedIn = await client.isLoggedIn
+        pushSettingsToWatch()
+        if isLoggedIn { sendCurrentTokenToWatch() }
         if isLoggedIn && myPlaylists.isEmpty { await loadPlaylists() }
     }
 
@@ -144,6 +196,7 @@ final class AppModel {
             try await client.completeLogin(request, callback: callback)
             spotifyError = nil
             isLoggedIn = true
+            pushSettingsToWatch()
             await loadPlaylists()
         } catch {
             spotifyError = "로그인하지 못했어요. 다시 시도해 주세요."
@@ -158,6 +211,7 @@ final class AppModel {
         try? await client?.logout()
         isLoggedIn = false
         myPlaylists = []
+        pushSettingsToWatch()
     }
 
     /// 매핑에 쓸 수 있는 플레이리스트: 내가 만들었거나 공동작업하는 것만 (Spotify 개발 모드 제한).
@@ -181,12 +235,13 @@ final class AppModel {
         if let data = try? JSONEncoder().encode(mappings) {
             defaults.set(data, forKey: Keys.mappings)
         }
+        pushSettingsToWatch()
     }
 
-    // MARK: - 시뮬레이션
+    // MARK: - 러닝 준비 (시뮬레이션·워치 공통)
 
-    func start() async {
-        guard !isRunning else { return }
+    /// 기록을 비우고 Spotify 재생을 준비한다. 선곡에 쓸 밴드를 돌려준다.
+    private func prepareRun(source: RunSource) async -> [BpmBand] {
         events = []
         heartPoints = []
         elapsedSec = 0
@@ -198,17 +253,17 @@ final class AppModel {
         pendingBand = nil
         lastTrackURI = nil
         hasBegunPlayback = false
+        isWatchPaused = false
+        runSource = source
+        isRunning = true
 
         let useSpotify = canUseSpotify
-        let allBands = bands
+        let all = bands
         // Spotify를 쓸 때는 플레이리스트가 연결된 밴드만 고르게 한다
-        let usable = useSpotify ? allBands.filter { $0.playlistURI != nil } : allBands
-        engine = SelectionEngine(config: ZoneConfig(hrMax: hrMax, baselineCadence: baselineCadence),
-                                 params: SelectionParams(), bands: usable, mode: .free)
-
-        if useSpotify, let playback {
+        let usable = useSpotify ? all.filter { $0.playlistURI != nil } : all
+        // 워치 러닝: Spotify는 워치가 직접 제어한다. 아이폰은 화면·기록만
+        if source == .simulation, useSpotify, let playback {
             coordinator = PlaybackCoordinator(controller: playback)
-            isRunning = true
             statusMessage = "플레이리스트 곡 목록을 불러오는 중…"
             do {
                 try await playback.preload(playlistURIs: usable.compactMap(\.playlistURI))
@@ -218,8 +273,17 @@ final class AppModel {
             }
         } else {
             coordinator = nil
-            isRunning = true
         }
+        return usable
+    }
+
+    // MARK: - 시뮬레이션
+
+    func start() async {
+        guard !isRunning else { return }
+        let usable = await prepareRun(source: .simulation)
+        engine = SelectionEngine(config: ZoneConfig(hrMax: hrMax, baselineCadence: baselineCadence),
+                                 params: SelectionParams(), bands: usable, mode: .free)
 
         let provider = SimulatedProvider(source: .manual(initialBpm: heartRate), speed: simulationSpeed)
         // 공급자는 백그라운드에서 부른다 → 메인 액터로 옮겨 처리
@@ -229,7 +293,6 @@ final class AppModel {
         }
         self.provider = provider
         try? await provider.start()
-        if coordinator != nil { startPolling() }
     }
 
     func stop() async {
@@ -243,6 +306,8 @@ final class AppModel {
         coordinator = nil
         engine = nil
         isRunning = false
+        isWatchPaused = false
+        runSource = nil
         statusMessage = nil
     }
 
@@ -254,6 +319,7 @@ final class AppModel {
             isAutoPlaying = false
             return
         }
+        guard !isWatchRun else { return }
         let points = HeartRateScenario.standardRun().points
         if !isRunning {
             // 슬라이더 값이 아니라 시나리오 첫 값에서 시작해야 그래프가 튀지 않는다
@@ -287,34 +353,69 @@ final class AppModel {
         }
     }
 
+    // MARK: - 워치 러닝
+
+    /// 워치가 보낸 이벤트. 러닝 중 선곡 판단은 워치가 하고, 아이폰은 Spotify만 제어한다.
+    private func handleWatch(_ event: WatchToPhone) {
+        switch event {
+        case .runStarted:
+            Task {
+                if isRunning { await stop() }
+                _ = await prepareRun(source: .watch)
+            }
+        case let .decision(bandID, bpm, elapsed, didSwitch):
+            guard isWatchRun, let band = bands.first(where: { $0.id == bandID }) else { return }
+            heartRate = bpm
+            applyDecision(band: band, heartRate: bpm, elapsed: elapsed, didSwitch: didSwitch)
+        case let .nowPlaying(now):
+            guard isWatchRun else { return }
+            nowPlayingTitle = now.title
+            nowPlayingBand = bands.first { $0.rangeText == now.bandRange } ?? nowPlayingBand
+            statusMessage = now.notice
+        case .runPaused:
+            isWatchPaused = true
+        case .runResumed:
+            isWatchPaused = false
+        case .runEnded:
+            guard isWatchRun else { return }
+            Task { await stop() }
+        }
+    }
+
     // MARK: - 내부
 
     private func ingest(_ sample: HeartRateSample) {
-        guard isRunning, let engine else { return }
+        guard isRunning, runSource == .simulation, let engine else { return }
         let decision = engine.ingest(sample)
-        elapsedSec = decision.elapsedSec
-        heartPoints.append(HeartPoint(id: heartPoints.count, elapsedSec: decision.elapsedSec, bpm: sample.bpm))
+        applyDecision(band: decision.targetBand, heartRate: sample.bpm,
+                      elapsed: decision.elapsedSec, didSwitch: decision.didSwitch)
+    }
 
-        guard decision.didSwitch else { return }
+    /// 선곡 결과 하나를 화면·기록·Spotify에 반영한다 (시뮬레이션·워치 공통).
+    private func applyDecision(band: BpmBand, heartRate bpm: Double, elapsed: TimeInterval, didSwitch: Bool) {
+        elapsedSec = elapsed
+        heartPoints.append(HeartPoint(id: heartPoints.count, elapsedSec: elapsed, bpm: bpm))
+
         let isFirst = targetBand == nil
-        targetBand = decision.targetBand
+        guard didSwitch || isFirst else { return }
+        targetBand = band
         if !isFirst {
-            events.insert(SwitchEvent(elapsedSec: decision.elapsedSec, heartRate: Int(sample.bpm),
-                                      rangeText: decision.targetBand.rangeText), at: 0)
+            events.insert(SwitchEvent(elapsedSec: elapsed, heartRate: Int(bpm), rangeText: band.rangeText), at: 0)
         }
 
         guard let coordinator else {
-            // Spotify 없이 화면만: 첫 결정과 자동 재생 중에는 바로 반영
-            if isFirst || isAutoPlaying { nowPlayingBand = decision.targetBand }
+            // Spotify 없이 화면만: 첫 결정·자동 재생·워치 러닝에서는 바로 반영
+            // 워치 러닝이면 지금 노래는 워치가 .nowPlaying으로 알려준다
+            if !isWatchRun && (isFirst || isAutoPlaying) { nowPlayingBand = band }
             return
         }
-        let band = decision.targetBand
         if !hasBegunPlayback {
             hasBegunPlayback = true
             Task {
                 do {
                     try await coordinator.begin(with: band)
                     nowPlayingBand = band
+                    if pollTask == nil { startPolling() }
                 } catch {
                     statusMessage = message(for: await coordinator.status)
                     hasBegunPlayback = false

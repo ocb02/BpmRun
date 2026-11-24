@@ -31,7 +31,7 @@ struct SimulationView: View {
                         .foregroundStyle(Theme.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if model.isRunning {
+                if model.isRunning && !model.isWatchRun {
                     Button("시뮬레이션 끝내기") { Task { await model.stop() } }
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
@@ -46,7 +46,16 @@ struct SimulationView: View {
 
     private var header: some View {
         HStack {
-            Text("시뮬레이션").font(.title.bold())
+            if model.isWatchRun {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.isWatchPaused ? "일시정지" : "워치로 러닝 중")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(model.isWatchPaused ? Theme.heart : Theme.secondary)
+                    Text(model.elapsedSec.clockText).font(Theme.number(32))
+                }
+            } else {
+                Text("시뮬레이션").font(.title.bold())
+            }
             Spacer()
             StatusPill(text: model.isLoggedIn ? "Spotify 연결됨" : "Spotify 미연결",
                        color: model.isLoggedIn ? Theme.ok : Theme.secondary)
@@ -67,6 +76,14 @@ struct SimulationView: View {
             .foregroundStyle(Theme.text)
             .accessibilityElement(children: .combine)
 
+            if !model.isWatchRun {
+                simulationControls(heartRate: heartRate)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func simulationControls(heartRate: Binding<Double>) -> some View {
             Slider(value: heartRate, in: 90...185, step: 1) { editing in
                 if editing && !model.isRunning { Task { await model.start() } }
             }
@@ -90,7 +107,6 @@ struct SimulationView: View {
                 }
             }
             .buttonStyle(.plain)
-        }
     }
 
     private var musicCard: some View {

@@ -121,6 +121,10 @@
           "package": "BpmCore",
           "product-name": "BpmCore",
           "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "BpmSpotify",
+          "product-name": "BpmSpotify",
+          "build-phase": { "build-phase": "frameworks" },
         },
       ],
       "build-settings": {

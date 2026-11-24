@@ -19,8 +19,10 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
   BpmRun.xcodeproj/   ← project.xcproj는 Xcode 27의 텍스트 형식. 타겟·패키지·Capabilities는 Xcode GUI로 바꾼다
   BpmRun/             ← 아이폰 앱 타겟 소스 (폴더 동기화 — 파일을 넣으면 자동 포함)
                          AppModel(상태) · SimulationView · HistoryView · SettingsView · PlaylistMappingView · Theme
+                         PhoneWatchBridge(워치 통신)
                          Secrets.swift ← scripts/generate-secrets.sh 가 .env로 생성. git 제외
   BpmRun Watch App/   ← 워치 앱 타겟 소스 (폴더 동기화)
+                         WorkoutProvider(HKWorkoutSession) · WorkoutManager(엔진) · WatchBridge · ContentView(시작·러닝·조작)
 ```
 
 번들 ID: `com.gimgyeonghyeon.BpmRun` (워치: `.watchkitapp`). 서명: 무료 Personal Team, 자동 서명.
@@ -29,27 +31,25 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
 ## 핵심 구조
 
 워치 앱이 `HKWorkoutSession`의 주인이 되어 심박수를 5초 간격으로 직접 받는다.
-워치에서 `SelectionEngine`이 목표 BPM 밴드를 정해 아이폰에 전달하고,
-아이폰이 밴드에 매핑된 플레이리스트로 Spotify Web API를 호출한다.
+**러닝 중에는 워치가 선곡과 Spotify 제어를 모두 한다.** 운동 세션 덕분에 손목을 내려도 워치 앱이 계속 돌기 때문이다.
+아이폰 앱은 로그인·설정·플레이리스트 연결·기록 표시만 맡고, 러닝 중에는 꺼져 있어도 된다 (리스크 R11 해결).
 
 ```
-[워치] HKWorkoutSession → 심박수 → SelectionEngine
-       (스무딩 → 존 판정 → 히스테리시스 → 존 + 모드 → 목표 밴드)
-   ↓ WatchConnectivity (전환 이벤트만: 존·목표 밴드·이유)
-[폰] 목표 밴드 → 플레이리스트 URI → Spotify Web API
-   ↓
-[Spotify 앱] 재생
+[워치] HKWorkoutSession → 심박수 → SelectionEngine → PlaybackCoordinator → Spotify Web API
+       (인터넷은 셀룰러가 없으면 근처 아이폰 연결을 시스템이 빌려 씀)
+   ↓ WatchConnectivity (화면·기록용: 시작·선곡 결과·지금 노래·종료)
+[폰] 화면·기록 표시
+   ↑ 러닝 전: 설정(최고 심박수·걸음 수·밴드+플레이리스트·Client ID), Spotify 토큰
 
-시뮬레이션 모드: [폰] SimulatedProvider → SelectionEngine → 같은 재생 경로
+[Spotify 앱] 재생 (보통 아이폰 Spotify + 이어폰. Web API는 지금 재생 중인 기기를 제어)
+
+시뮬레이션 모드: [폰] SimulatedProvider → SelectionEngine → PlaybackCoordinator → Spotify (폰이 직접)
 ```
 
-## 제품 범위 (2026-11-23 사용자 결정)
-
-- 앱이 하는 일은 하나: **달린다 → 심박수를 잰다 → 그에 맞는 노래를 내 플레이리스트에서 고른다**
-- 러닝 모드 선택 없음. 항상 `RunMode.free`. `zone2Hold`·`interval`은 엔진·테스트에 남아 있으나 앱 UI에서 쓰지 않는다
-- 노래로 페이스를 유도하는 기능, 존 변경 알림·햅틱은 만들지 않는다
-- **화면에 "존", "Z1~Z5", "역치", "템포" 같은 용어를 쓰지 않는다.** 심박수 숫자와 노래 BPM만 보여준다
-- 화면 디자인 기준: 목업 https://claude.ai/artifact/CcDTAUkNg5inSvdXN6nWGx (어두운 배경, 아이폰 5개·워치 2개 화면)
+### Spotify 토큰 공유
+- 아이폰·워치 모두 `SyncingTokenStore`(Keychain 기반)를 쓴다. 이 기기에서 저장(로그인·갱신)되면 상대에게
+  transferUserInfo로 보내고, 받은 쪽은 만료가 더 늦을 때만 받는다 (`adopt`). 로그아웃은 빈 Data
+- 워치 폴링은 적응형 (`adaptivePolling`): 곡 끝이 멀면 최대 30초 쉬고, 끝나기 25초 전부터 5초 간격
 
 ## 설계 원칙
 
@@ -76,7 +76,11 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
   - 패키지: BpmSpotify → 아이폰 타겟 (BpmCore는 의존성으로 함께 import 가능), BpmCore → 워치 타겟
   - 워치: HealthKit (`BpmRun Watch App/BpmRun Watch App.entitlements`), `WKBackgroundModes = workout-processing` (`BpmRun-Watch-App-Info.plist`)
   - 아이폰: URL 스킴 `bpmrun` (`BpmRun/Info.plist`) — Spotify 로그인 콜백
-  - 아직 없음: HealthKit 사용 목적 문구(`NSHealthShareUsageDescription`·`NSHealthUpdateUsageDescription`). 권한 요청 코드를 넣을 때 함께 추가해야 한다 (없으면 크래시)
+  - HealthKit 사용 목적 문구는 워치·아이폰 Info.plist 모두에 있다 (없으면 권한 요청 시 크래시)
+- 워치 ↔ 아이폰 (`BpmCore/WatchMessages.swift`)
+  - 아이폰 → 워치: `RunSettings`(최고 심박수·걸음 수·밴드+플레이리스트·Client ID)를 applicationContext로, 토큰은 transferUserInfo로
+  - 워치 → 아이폰: `WatchToPhone`(시작·선곡 결과·지금 노래·일시정지·종료). 화면·기록용일 뿐 제어하지 않는다
+  - 러닝 중 Spotify 제어는 워치만 한다. 아이폰이 Spotify를 부르는 건 시뮬레이션 모드뿐
 - 의존성: Swift Package Manager만. CocoaPods 쓰지 않는다
 - Spotify: **Web API 직접 호출 + PKCE**. iOS SDK는 쓰지 않는다
 

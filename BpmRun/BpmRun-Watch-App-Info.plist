@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>달리는 동안 심박수를 읽어 지금 몸 상태에 맞는 노래를 고릅니다.</string>
+	<key>NSHealthUpdateUsageDescription</key>
+	<string>러닝 기록을 건강 앱에 저장해 활동 링에 반영합니다.</string>
 	<key>UIBackgroundModes</key>
 	<array/>
 	<key>WKBackgroundModes</key>
