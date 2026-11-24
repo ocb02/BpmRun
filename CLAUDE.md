@@ -49,7 +49,7 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
 ### Spotify 토큰 공유
 - 아이폰·워치 모두 `SyncingTokenStore`(Keychain 기반)를 쓴다. 이 기기에서 저장(로그인·갱신)되면 상대에게
   transferUserInfo로 보내고, 받은 쪽은 만료가 더 늦을 때만 받는다 (`adopt`). 로그아웃은 빈 Data
-- 워치 폴링은 적응형 (`adaptivePolling`): 곡 끝이 멀면 최대 30초 쉬고, 끝나기 25초 전부터 5초 간격
+- 워치 폴링은 적응형 (`adaptivePolling`): 최대 30초 쉬고, 곡이 끝날 무렵이면 곡이 바뀐 직후에 깨어난다
 
 ## 설계 원칙
 
@@ -93,7 +93,8 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
   `/me/player/devices`, `/me/playlists`, `/playlists/{id}/items`, `/me`
 - 재생 제어는 Premium 계정 + 활성 기기 필요
 - `GET /me/player` 폴링은 5~10초 간격. 429 시 `Retry-After` 준수, 지수 백오프
-- 곡 중간에 `play`로 끊지 않는다. 종료 20초 전에 다음 밴드 곡을 큐에 넣는다 (`PlaybackCoordinator`)
+- 곡 중간에 `play`로 끊지 않는다. 목표 밴드가 컨텍스트와 다르면 **지금 곡이 재생되는 동안 아무 때나** 다음 곡을 큐에 예약한다 (`PlaybackCoordinator`)
+  - 예전에는 곡 끝 20초 전에 넣었는데, 실기기에서 워치 요청이 느려 그 구간을 매번 놓쳤다 (2026-11-24)
   - 큐에 넣은 곡이 끝나면 원래 컨텍스트로 돌아가므로, 목표 밴드가 컨텍스트와 다른 동안은 곡마다 한 곡씩 넣는다
 - 2026-02 개발 모드 변경: 곡 목록은 `GET /playlists/{id}/items` (항목 키 `item`).
   **내가 소유하거나 공동작업하는 플레이리스트만** 곡 목록을 읽을 수 있다. 팔로우한 공개 플레이리스트는 403

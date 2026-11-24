@@ -59,26 +59,28 @@ struct PlaybackCoordinatorTests {
         #expect(await mock.calls == [.play("spotify:playlist:slow")])
     }
 
-    @Test("목표가 바뀌어도 곡 중간에는 아무것도 하지 않는다")
-    func noActionMidSong() async throws {
+    @Test("목표가 바뀌면 곡 중간이라도 다음 곡을 바로 예약한다 — 지금 곡은 끊지 않는다")
+    func enqueuesMidSongWithoutInterrupting() async throws {
         let mock = MockPlaybackController()
         let coordinator = PlaybackCoordinator(controller: mock)
         try await coordinator.begin(with: slow)
         await coordinator.setTarget(fast)
-        await mock.set(state: playing("a", progress: 60_000))
+        await mock.set(state: playing("a", progress: 60_000))  // 140초 남음
         let r = await coordinator.tick()
-        #expect(r.enqueuedBandID == nil)
-        #expect(await mock.enqueues.isEmpty)
+        #expect(r.enqueuedBandID == "band4")
+        #expect(await mock.enqueues == ["spotify:playlist:fast"])
+        #expect(!(await mock.calls.contains(.skip)))
+        #expect(await mock.calls.filter { if case .play = $0 { true } else { false } }.count == 1)  // begin의 play뿐
     }
 
-    @Test("곡 종료 20초 전 안에 들어오면 목표 밴드 곡을 한 번만 큐에 넣는다")
+    @Test("같은 곡 동안에는 목표 밴드 곡을 한 번만 큐에 넣는다")
     func enqueuesOncePerTrack() async throws {
         let mock = MockPlaybackController()
         let coordinator = PlaybackCoordinator(controller: mock)
         try await coordinator.begin(with: slow)
         await coordinator.setTarget(fast)
 
-        await mock.set(state: playing("a", progress: 182_000))  // 18초 남음
+        await mock.set(state: playing("a", progress: 30_000))
         let first = await coordinator.tick()
         await mock.set(state: playing("a", progress: 187_000))  // 같은 곡, 13초 남음
         let second = await coordinator.tick()
@@ -86,6 +88,39 @@ struct PlaybackCoordinatorTests {
         #expect(first.enqueuedBandID == "band4")
         #expect(second.enqueuedBandID == nil)
         #expect(await mock.enqueues == ["spotify:playlist:fast"])
+    }
+
+    @Test("컨텍스트 곡을 확인한 뒤 같은 곡 안에서 목표가 바뀌면 바로 예약한다")
+    func targetChangeAfterHandledContextTrack() async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await mock.set(state: playing("a", progress: 10_000))
+        await coordinator.tick()  // 목표 = 컨텍스트 → 예약 없음
+        #expect(await mock.enqueues.isEmpty)
+
+        await coordinator.setTarget(fast)
+        await mock.set(state: playing("a", progress: 50_000))  // 같은 곡
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+
+    @Test("이미 예약한 뒤 목표가 또 바뀌면 그 곡이 나온 다음부터 새 목표를 예약한다")
+    func retargetAfterEnqueue() async throws {
+        let top = BpmBand(id: "band5", lowBpm: 180, highBpm: 185, playlistURI: "spotify:playlist:top")
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await coordinator.setTarget(fast)
+        await mock.set(state: playing("a", progress: 10_000))
+        await coordinator.tick()  // fast 예약
+
+        await coordinator.setTarget(top)
+        await mock.set(state: playing("a", progress: 90_000))  // 같은 곡: 큐에서 뺄 수 없으니 더 넣지 않는다
+        #expect(await coordinator.tick().enqueuedBandID == nil)
+
+        await mock.set(state: playing("q1", progress: 3_000))  // 예약한 fast 곡이 나옴 → 이제 top 예약
+        #expect(await coordinator.tick().enqueuedBandID == "band5")
+        #expect(await mock.enqueues == ["spotify:playlist:fast", "spotify:playlist:top"])
     }
 
     @Test("목표가 컨텍스트와 같으면 큐에 넣지 않는다 — 컨텍스트가 이어서 재생")
@@ -126,11 +161,24 @@ struct PlaybackCoordinatorTests {
         await mock.set(enqueueError: URLError(.notConnectedToInternet))
         let failed = await coordinator.tick()
         #expect(failed.enqueuedBandID == nil)
+        #expect(failed.enqueueFailed)
+        #expect(failed.state?.trackName == "a")
 
         await mock.set(enqueueError: nil)
         await mock.set(state: playing("a", progress: 186_000))
         let retried = await coordinator.tick()
         #expect(retried.enqueuedBandID == "band4")
+        #expect(!retried.enqueueFailed)
+    }
+
+    @Test("상태 읽기 실패는 예약 실패로 표시하지 않는다")
+    func stateFailureIsNotEnqueueFailure() async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await coordinator.setTarget(fast)
+        await mock.set(stateError: URLError(.timedOut))
+        #expect(!(await coordinator.tick().enqueueFailed))
     }
 
     @Test("활성 기기가 없으면 상태로 알리고 계속 폴링한다")
@@ -178,36 +226,39 @@ struct PlaybackCoordinatorTests {
         #expect(await coordinator.status == .noActiveDevice)
     }
 
-    @Test("적응형 폴링: 곡 끝이 멀면 최대 30초 쉬고, 큐 추가 구간 직전부터 5초 간격")
+    @Test("적응형 폴링: 최대 30초 쉬고, 곡 끝이 가까우면 곡이 바뀐 직후에 깨어난다")
     func adaptivePolling() async throws {
         let mock = MockPlaybackController()
         let coordinator = PlaybackCoordinator(controller: mock, settings: .init(adaptivePolling: true))
         try await coordinator.begin(with: slow)
-        await coordinator.setTarget(fast)
 
         await mock.set(state: playing("a", progress: 20_000))   // 180초 남음
         #expect(await coordinator.tick().nextDelaySec == 30)
-        await mock.set(state: playing("a", progress: 160_000))  // 40초 남음 → 15초 뒤 (25초 남았을 때)
-        #expect(await coordinator.tick().nextDelaySec == 15)
-        await mock.set(state: playing("a", progress: 175_000))  // 25초 남음 → 5초
+        await mock.set(state: playing("a", progress: 188_000))  // 12초 남음 → 곡 끝 1초 뒤
+        #expect(await coordinator.tick().nextDelaySec == 13)
+        await mock.set(state: playing("a", progress: 198_000))  // 2초 남음 → 최소 5초
         #expect(await coordinator.tick().nextDelaySec == 5)
-        await mock.set(state: playing("a", progress: 180_000))  // 20초 남음 → 큐 추가
-        #expect(await coordinator.tick().enqueuedBandID == "band4")
     }
 
-    @Test("적응형 폴링을 따라가도 어떤 곡 길이에서든 큐 추가 구간을 놓치지 않는다", arguments: [45_000, 61_000, 200_000, 333_000])
-    func adaptiveNeverMissesWindow(durationMs: Int) async throws {
+    /// 지난 실기기 러닝: 워치 요청이 느려 곡 끝 20초 구간을 매번 놓쳤다 → 첫 구간 곡만 나왔다.
+    @Test("워치 요청이 매번 25초씩 늦어도 목표가 바뀐 곡이 끝나기 전에 다음 곡을 예약한다",
+          arguments: [61_000, 200_000, 333_000])
+    func slowNetworkStillEnqueuesBeforeTrackEnds(durationMs: Int) async throws {
         let mock = MockPlaybackController()
         let coordinator = PlaybackCoordinator(controller: mock, settings: .init(adaptivePolling: true))
         try await coordinator.begin(with: slow)
-        await coordinator.setTarget(fast)
         var progress = 0
+        var targetChanged = false
         var enqueued = false
         while progress < durationMs {
+            if !targetChanged && progress >= durationMs / 3 {  // 곡 중간에 심박이 올라 목표가 바뀜
+                await coordinator.setTarget(fast)
+                targetChanged = true
+            }
             await mock.set(state: playing("a", progress: progress, duration: durationMs))
             let r = await coordinator.tick()
             if r.enqueuedBandID != nil { enqueued = true; break }
-            progress += Int(r.nextDelaySec * 1000) + 300  // 네트워크 지연 0.3초 가정
+            progress += Int(r.nextDelaySec * 1000) + 25_000  // 요청 지연 25초 가정
         }
         #expect(enqueued)
     }

@@ -438,21 +438,23 @@ final class AppModel {
     }
 
     private func apply(_ result: PlaybackCoordinator.TickResult) {
-        statusMessage = message(for: result.status)
+        statusMessage = result.enqueueFailed ? "다음 곡 예약에 실패해 다시 시도하는 중이에요." : message(for: result.status)
         if case .authorizationRequired = result.status { isLoggedIn = false }
+        if let state = result.state {
+            nowPlayingTitle = state.trackName
+            playbackProgress = state.durationMs > 0 ? Double(state.progressMs) / Double(state.durationMs) : nil
+            if let track = state.trackURI, track != lastTrackURI {
+                if lastTrackURI != nil {
+                    // 곡이 바뀌었다: 큐에 넣은 밴드 곡이거나, 원래 플레이리스트의 다음 곡
+                    nowPlayingBand = pendingBand ?? bands.first { $0.playlistURI == state.contextURI } ?? nowPlayingBand
+                }
+                pendingBand = nil
+                lastTrackURI = track
+            }
+        }
+        // 이번 틱에 예약한 곡은 지금 곡 다음에 나온다 → 곡 바뀜 처리 뒤에 기록한다
         if let id = result.enqueuedBandID {
             pendingBand = bands.first { $0.id == id }
-        }
-        guard let state = result.state else { return }
-        nowPlayingTitle = state.trackName
-        playbackProgress = state.durationMs > 0 ? Double(state.progressMs) / Double(state.durationMs) : nil
-        if let track = state.trackURI, track != lastTrackURI {
-            if lastTrackURI != nil {
-                // 곡이 바뀌었다: 큐에 넣은 밴드 곡이거나, 원래 플레이리스트의 다음 곡
-                nowPlayingBand = pendingBand ?? bands.first { $0.playlistURI == state.contextURI } ?? nowPlayingBand
-            }
-            pendingBand = nil
-            lastTrackURI = track
         }
     }
 

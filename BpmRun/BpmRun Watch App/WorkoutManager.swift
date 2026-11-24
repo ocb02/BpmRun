@@ -152,9 +152,7 @@ final class WorkoutManager {
     }
 
     private func apply(_ result: PlaybackCoordinator.TickResult) {
-        if let id = result.enqueuedBandID {
-            pendingBand = bands.first { $0.id == id }
-        }
+        // 곡이 바뀌었으면 먼저 지금 곡의 밴드를 정한다. 이번 틱에 예약한 곡은 그다음 곡 몫이다
         if let state = result.state, let track = state.trackURI, track != lastTrackURI {
             if lastTrackURI != nil {
                 nowBand = pendingBand ?? bands.first { $0.playlistURI == state.contextURI } ?? nowBand
@@ -162,7 +160,11 @@ final class WorkoutManager {
             pendingBand = nil
             lastTrackURI = track
         }
-        setNowPlaying(title: result.state?.trackName ?? nowPlaying?.title, notice: Self.notice(for: result.status))
+        if let id = result.enqueuedBandID {
+            pendingBand = bands.first { $0.id == id }
+        }
+        let notice = result.enqueueFailed ? "다음 곡 예약 실패 · 다시 시도 중" : Self.notice(for: result.status)
+        setNowPlaying(title: result.state?.trackName ?? nowPlaying?.title, notice: notice)
     }
 
     private func setNowPlaying(title: String?, notice: String?) {

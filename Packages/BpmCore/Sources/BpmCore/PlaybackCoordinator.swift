@@ -2,13 +2,15 @@ import Foundation
 
 /// 선곡 엔진의 목표 밴드를 실제 재생으로 옮긴다. 재생 서비스와 무관한 전환 규칙만 담는다.
 ///
-/// 전환 방식 (끊김 없는 전환):
+/// 전환 방식 (끊김 없는 전환, 다음 곡 미리 예약):
 /// 1. 세션 시작 시 첫 밴드의 플레이리스트를 **컨텍스트로** 재생한다.
-/// 2. 재생 상태를 주기적으로 폴링한다 (기본 5초).
-/// 3. 곡이 끝나기 `enqueueLeadMs` 전, 목표 밴드가 지금 컨텍스트와 다르면 목표 밴드의 곡을 **큐에 하나** 넣는다.
-///    큐는 컨텍스트보다 먼저 재생되므로 다음 곡이 목표 밴드에서 나온다.
+/// 2. 재생 상태를 주기적으로 폴링한다 (기본 5초, 적응형이면 최대 30초).
+/// 3. 목표 밴드가 지금 컨텍스트와 다르면, 곡마다 **그 곡이 재생되는 동안 아무 때나** 목표 밴드 곡을 큐에 하나 넣는다.
+///    큐는 컨텍스트보다 먼저 재생되므로 다음 곡이 목표 밴드에서 나온다. 재생 중인 곡은 끊지 않는다.
 ///    큐에 넣은 곡이 끝나면 원래 컨텍스트로 돌아가므로, 목표가 다른 동안은 곡마다 한 번씩 계속 넣는다.
+///    곡 끝 직전의 좁은 구간을 노리지 않으므로, 워치에서 요청이 수십 초 늦어도 곡 하나 길이 안에만 성공하면 된다.
 /// 4. 목표 밴드가 컨텍스트와 같으면 아무것도 하지 않는다 — 컨텍스트가 이어서 재생한다.
+/// 5. 이미 큐에 넣은 뒤 목표가 바뀌면 큐에서 뺄 수 없으므로, 그 곡이 나온 다음 곡부터 새 목표를 따른다.
 ///
 /// 오류: 레이트 리밋은 `Retry-After`와 지수 백오프 중 긴 쪽만큼 기다린다. 기기 없음·네트워크 오류는
 /// 상태로 알리고 다음 폴링에서 다시 시도한다. 앱을 죽이지 않는다.
@@ -26,32 +28,27 @@ public actor PlaybackCoordinator {
 
     public struct Settings: Sendable, Equatable {
         public var pollIntervalSec: Double
-        /// 곡 종료 몇 ms 전에 큐에 넣을지. 폴링 간격보다 커야 놓치지 않는다.
-        public var enqueueLeadMs: Int
         public var minBackoffSec: Double
         public var maxBackoffSec: Double
-        /// 곡 끝이 멀면 폴링을 늦춘다 (워치 배터리·레이트 리밋 절약). 곡 끝 근처에서는 `pollIntervalSec`.
+        /// 폴링을 늦춰 워치 배터리·레이트 리밋을 아낀다. 곡이 바뀐 직후에 깨어나 다음 곡을 일찍 예약한다.
         public var adaptivePolling: Bool
-        /// 적응형 폴링에서 가장 길게 쉬는 시간. 사용자가 곡을 직접 넘겨도 이 안에 알아챈다.
+        /// 적응형 폴링에서 가장 길게 쉬는 시간. 목표가 바뀌거나 사용자가 곡을 넘겨도 이 안에 알아챈다.
         public var maxIdleDelaySec: Double
 
-        public init(pollIntervalSec: Double = 5, enqueueLeadMs: Int = 20_000,
-                    minBackoffSec: Double = 5, maxBackoffSec: Double = 60,
+        public init(pollIntervalSec: Double = 5, minBackoffSec: Double = 5, maxBackoffSec: Double = 60,
                     adaptivePolling: Bool = false, maxIdleDelaySec: Double = 30) {
-            precondition(Double(enqueueLeadMs) / 1000 > pollIntervalSec, "enqueueLeadMs는 폴링 간격보다 길어야 한다")
             self.pollIntervalSec = pollIntervalSec
-            self.enqueueLeadMs = enqueueLeadMs
             self.minBackoffSec = minBackoffSec
             self.maxBackoffSec = maxBackoffSec
             self.adaptivePolling = adaptivePolling
             self.maxIdleDelaySec = maxIdleDelaySec
         }
 
-        /// 재생 중일 때 다음 폴링까지: 곡 끝 큐 추가 구간에 들어가기 직전까지는 쉰다.
+        /// 재생 중일 때 다음 폴링까지: 적응형이면 지금 곡이 끝난 직후(새 곡 감지)까지 쉬되 `maxIdleDelaySec`를 넘지 않는다.
         func playingDelay(remainingMs: Int) -> Double {
             guard adaptivePolling else { return pollIntervalSec }
-            let untilWindow = Double(remainingMs - enqueueLeadMs) / 1000 - pollIntervalSec
-            return min(max(untilWindow, pollIntervalSec), maxIdleDelaySec)
+            let untilNextTrack = Double(remainingMs) / 1000 + 1
+            return min(max(untilNextTrack, pollIntervalSec), maxIdleDelaySec)
         }
     }
 
@@ -63,12 +60,17 @@ public actor PlaybackCoordinator {
         public let nextDelaySec: Double
         /// 이번 틱에 읽은 재생 상태 (화면 표시용). 읽지 못했으면 nil.
         public var state: PlaybackState? = nil
+        /// 다음 곡 예약(큐 추가)을 시도했다가 실패했다. 다음 틱에 다시 시도한다.
+        public var enqueueFailed = false
     }
 
     public let settings: Settings
     private let controller: any PlaybackController
     private var target: BpmBand?
+    /// 이 곡에 대해서는 판단을 끝냈다 (예약했거나, 예약이 필요 없었다).
     private var handledTrackURI: String?
+    /// `handledTrackURI` 곡 동안 실제로 큐에 넣었는지. 넣은 곡은 큐에서 뺄 수 없다.
+    private var enqueuedForHandledTrack = false
     private var consecutiveFailures = 0
     private var loop: Task<Void, Never>?
     private var statusHandler: (@Sendable (Status) -> Void)?
@@ -87,7 +89,10 @@ public actor PlaybackCoordinator {
 
     /// 선곡 엔진의 결정이 바뀔 때마다 호출한다. 실제 반영은 다음 곡부터.
     public func setTarget(_ band: BpmBand) {
+        guard band.id != target?.id || band.playlistURI != target?.playlistURI else { return }
         target = band
+        // 지금 곡 동안 아직 아무것도 예약하지 않았다면, 같은 곡 안에서 새 목표로 다시 판단한다
+        if !enqueuedForHandledTrack { handledTrackURI = nil }
     }
 
     /// 세션 시작: 첫 밴드 플레이리스트를 컨텍스트로 재생한다.
@@ -95,6 +100,7 @@ public actor PlaybackCoordinator {
         guard let uri = band.playlistURI else { throw PlaybackError.emptyPlaylist(uri: "") }
         target = band
         handledTrackURI = nil
+        enqueuedForHandledTrack = false
         consecutiveFailures = 0
         do {
             try await controller.play(playlistURI: uri)
@@ -113,12 +119,15 @@ public actor PlaybackCoordinator {
             return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: settings.pollIntervalSec)
         }
 
+        var readState: PlaybackState?
+        var attemptedEnqueue = false
         do {
             guard let state = try await controller.state() else {
                 consecutiveFailures = 0
                 status = .noActiveDevice
                 return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: settings.pollIntervalSec)
             }
+            readState = state
             consecutiveFailures = 0
             guard state.isPlaying else {
                 status = .paused
@@ -127,16 +136,17 @@ public actor PlaybackCoordinator {
             }
 
             var enqueued: String?
-            if state.remainingMs <= settings.enqueueLeadMs,
-               let track = state.trackURI,
-               track != handledTrackURI {
-                if state.contextURI != uri {
+            if let track = state.trackURI, track != handledTrackURI {
+                let needsQueue = state.contextURI != uri
+                if needsQueue {
+                    attemptedEnqueue = true
                     try await controller.enqueueNext(fromPlaylist: uri)
                     enqueued = target.id
                 }
                 // 큐에 넣는 데 성공했거나 넣을 필요가 없을 때만 이 곡을 처리 완료로 표시한다.
                 // 실패하면 다음 틱에서 다시 시도한다.
                 handledTrackURI = track
+                enqueuedForHandledTrack = needsQueue
             }
             status = .playing(trackName: state.trackName, targetBandID: target.id)
             return TickResult(status: status, enqueuedBandID: enqueued,
@@ -152,7 +162,8 @@ public actor PlaybackCoordinator {
                 delay = settings.pollIntervalSec
             }
             status = Self.status(for: error, retryAfter: delay)
-            return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: delay)
+            return TickResult(status: status, enqueuedBandID: nil, nextDelaySec: delay, state: readState,
+                              enqueueFailed: attemptedEnqueue)
         }
     }
 
@@ -164,6 +175,7 @@ public actor PlaybackCoordinator {
             try await controller.enqueueNext(fromPlaylist: uri)
             try await controller.skipToNext()
             handledTrackURI = nil
+            enqueuedForHandledTrack = false
         } catch {
             status = Self.status(for: error, retryAfter: settings.minBackoffSec)
             throw error
