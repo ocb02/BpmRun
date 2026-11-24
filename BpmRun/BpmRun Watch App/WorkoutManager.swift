@@ -15,6 +15,8 @@ final class WorkoutManager {
 
     private(set) var phase: Phase = .idle
     private(set) var heartRate: Double?
+    /// 지금까지 달린 거리(미터). 평균 페이스 = 경과 시간 ÷ 거리.
+    private(set) var distanceMeters: Double = 0
     private(set) var targetBand: BpmBand?
     private(set) var nowPlaying: NowPlaying?
     private(set) var errorMessage: String?
@@ -40,6 +42,7 @@ final class WorkoutManager {
     init(bridge: WatchBridge) {
         self.bridge = bridge
         provider.onStateChange = { [weak self] state in self?.handle(state) }
+        provider.onDistance = { [weak self] meters in self?.distanceMeters = meters }
         provider.onFailure = { [weak self] error in
             self?.errorMessage = "운동 기록 오류: \(error.localizedDescription)"
         }
@@ -73,6 +76,7 @@ final class WorkoutManager {
         phase = .starting
         errorMessage = nil
         heartRate = nil
+        distanceMeters = 0
         targetBand = nil
         nowPlaying = nil
         nowBand = nil

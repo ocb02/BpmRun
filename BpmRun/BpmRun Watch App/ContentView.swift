@@ -69,12 +69,12 @@ struct RunPager: View {
     }
 }
 
-/// 러닝 중 화면: 경과 시간, 심박수, 지금 노래.
+/// 러닝 중 화면: 경과 시간, 심박수, 거리·평균 페이스, 지금 노래.
 struct RunView: View {
     @Environment(WorkoutManager.self) private var workout
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 Text(clock(workout.elapsedTime))
                     .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
@@ -85,14 +85,25 @@ struct RunView: View {
             HStack(spacing: 6) {
                 Image(systemName: "heart.fill").foregroundStyle(WatchTheme.heart).accessibilityHidden(true)
                 Text(workout.heartRate.map { "\(Int($0))" } ?? "--")
-                    .font(.system(size: 60, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("심박수 \(workout.heartRate.map { "\(Int($0))" } ?? "측정 중")")
 
-            Spacer(minLength: 0)
+            // 평균 페이스는 경과 시간이 바뀌므로 1초마다 다시 그린다
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let stats = RunStats(meters: workout.distanceMeters, elapsed: workout.elapsedTime)
+                Text("\(stats.distanceText) km · \(stats.paceText)/km")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(WatchTheme.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityLabel(stats.accessibilityText)
+            }
+
+            Spacer(minLength: 4)
 
             musicBox
         }
@@ -132,6 +143,32 @@ struct RunView: View {
         let s = Int(t)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// 거리·평균 페이스 표시. 평균 페이스 = 경과 시간(일시정지 제외) ÷ 거리.
+struct RunStats {
+    let meters: Double
+    let elapsed: TimeInterval
+
+    /// 너무 짧은 거리로 나누면 페이스가 터무니없이 나오므로 50m부터 보여준다.
+    private var secondsPerKm: Int? {
+        guard meters >= 50, elapsed > 0 else { return nil }
+        let pace = elapsed / (meters / 1000)
+        return pace < 60 * 60 ? Int(pace.rounded()) : nil
+    }
+
+    var distanceText: String { String(format: "%.2f", meters / 1000) }
+
+    var paceText: String {
+        guard let s = secondsPerKm else { return "--'--\"" }
+        return String(format: "%d'%02d\"", s / 60, s % 60)
+    }
+
+    var accessibilityText: String {
+        let distance = "거리 \(distanceText)킬로미터"
+        guard let s = secondsPerKm else { return distance + ", 평균 페이스 측정 중" }
+        return distance + ", 평균 페이스 킬로미터당 \(s / 60)분 \(s % 60)초"
     }
 }
 

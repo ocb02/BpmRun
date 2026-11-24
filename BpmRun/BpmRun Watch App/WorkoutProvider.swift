@@ -11,6 +11,8 @@ import HealthKit
 final class WorkoutProvider: NSObject, HeartRateProvider {
     var onSample: (@Sendable (HeartRateSample) -> Void)?
     var onStateChange: ((HKWorkoutSessionState) -> Void)?
+    /// 지금까지 달린 거리(미터). 운동 세션이 모으는 값을 그대로 전달한다 (위치 권한 없이, 워치 추정).
+    var onDistance: ((Double) -> Void)?
     var onFailure: ((Error) -> Void)?
 
     private let healthStore = HKHealthStore()
@@ -18,6 +20,7 @@ final class WorkoutProvider: NSObject, HeartRateProvider {
     private var builder: HKLiveWorkoutBuilder?
 
     nonisolated static let heartRateType = HKQuantityType(.heartRate)
+    nonisolated static let distanceType = HKQuantityType(.distanceWalkingRunning)
     static let readTypes: Set<HKObjectType> = [
         HKQuantityType(.heartRate),
         HKQuantityType(.activeEnergyBurned),
@@ -83,6 +86,10 @@ extension WorkoutProvider: HKLiveWorkoutBuilderDelegate {
     nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
 
     nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        if collectedTypes.contains(Self.distanceType),
+           let meters = workoutBuilder.statistics(for: Self.distanceType)?.sumQuantity()?.doubleValue(for: .meter()) {
+            Task { @MainActor in self.onDistance?(meters) }
+        }
         guard collectedTypes.contains(Self.heartRateType),
               let quantity = workoutBuilder.statistics(for: Self.heartRateType)?.mostRecentQuantity() else { return }
         let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
