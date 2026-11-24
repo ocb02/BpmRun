@@ -103,6 +103,49 @@ public struct KeychainTokenStore: TokenStore {
     }
 }
 
+/// 아이폰·워치가 같은 Spotify 로그인을 나눠 쓰기 위한 저장소.
+///
+/// - 이 기기에서 토큰이 새로 저장되면(로그인·갱신) `onSave`로 알린다 → 상대 기기로 보낸다.
+/// - 상대 기기에서 온 토큰은 `adopt`로 받는다. 지금 것보다 만료가 늦을 때만 바꾸고, `onSave`는 부르지 않는다
+///   (주고받기가 무한히 반복되지 않게).
+/// - 리프레시 토큰이 갱신 때 바뀌어도, 마지막으로 갱신한 쪽의 토큰이 양쪽에 퍼진다.
+public final class SyncingTokenStore: TokenStore, @unchecked Sendable {
+    private let base: any TokenStore
+    private let lock = NSLock()
+    private var _onSave: (@Sendable (SpotifyToken?) -> Void)?
+
+    public init(base: any TokenStore) { self.base = base }
+
+    /// 토큰이 저장되거나(값) 지워질 때(nil) 불린다. 아무 스레드에서나 불릴 수 있다.
+    public var onSave: (@Sendable (SpotifyToken?) -> Void)? {
+        get { lock.withLock { _onSave } }
+        set { lock.withLock { _onSave = newValue } }
+    }
+
+    public func load() throws -> SpotifyToken? { try base.load() }
+
+    public func save(_ token: SpotifyToken) throws {
+        try base.save(token)
+        onSave?(token)
+    }
+
+    public func clear() throws {
+        try base.clear()
+        onSave?(nil)
+    }
+
+    /// 상대 기기의 토큰을 받는다. 바꿨으면 true.
+    @discardableResult
+    public func adopt(_ token: SpotifyToken) throws -> Bool {
+        if let current = try base.load(), current.expiresAt >= token.expiresAt { return false }
+        try base.save(token)
+        return true
+    }
+
+    /// 상대 기기에서 로그아웃했을 때.
+    public func adoptLogout() throws { try base.clear() }
+}
+
 public struct KeychainError: Error, Sendable, Equatable {
     public let status: OSStatus
 }

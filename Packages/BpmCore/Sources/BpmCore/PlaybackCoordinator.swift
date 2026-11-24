@@ -30,14 +30,28 @@ public actor PlaybackCoordinator {
         public var enqueueLeadMs: Int
         public var minBackoffSec: Double
         public var maxBackoffSec: Double
+        /// 곡 끝이 멀면 폴링을 늦춘다 (워치 배터리·레이트 리밋 절약). 곡 끝 근처에서는 `pollIntervalSec`.
+        public var adaptivePolling: Bool
+        /// 적응형 폴링에서 가장 길게 쉬는 시간. 사용자가 곡을 직접 넘겨도 이 안에 알아챈다.
+        public var maxIdleDelaySec: Double
 
         public init(pollIntervalSec: Double = 5, enqueueLeadMs: Int = 20_000,
-                    minBackoffSec: Double = 5, maxBackoffSec: Double = 60) {
+                    minBackoffSec: Double = 5, maxBackoffSec: Double = 60,
+                    adaptivePolling: Bool = false, maxIdleDelaySec: Double = 30) {
             precondition(Double(enqueueLeadMs) / 1000 > pollIntervalSec, "enqueueLeadMs는 폴링 간격보다 길어야 한다")
             self.pollIntervalSec = pollIntervalSec
             self.enqueueLeadMs = enqueueLeadMs
             self.minBackoffSec = minBackoffSec
             self.maxBackoffSec = maxBackoffSec
+            self.adaptivePolling = adaptivePolling
+            self.maxIdleDelaySec = maxIdleDelaySec
+        }
+
+        /// 재생 중일 때 다음 폴링까지: 곡 끝 큐 추가 구간에 들어가기 직전까지는 쉰다.
+        func playingDelay(remainingMs: Int) -> Double {
+            guard adaptivePolling else { return pollIntervalSec }
+            let untilWindow = Double(remainingMs - enqueueLeadMs) / 1000 - pollIntervalSec
+            return min(max(untilWindow, pollIntervalSec), maxIdleDelaySec)
         }
     }
 
@@ -125,8 +139,8 @@ public actor PlaybackCoordinator {
                 handledTrackURI = track
             }
             status = .playing(trackName: state.trackName, targetBandID: target.id)
-            return TickResult(status: status, enqueuedBandID: enqueued, nextDelaySec: settings.pollIntervalSec,
-                              state: state)
+            return TickResult(status: status, enqueuedBandID: enqueued,
+                              nextDelaySec: settings.playingDelay(remainingMs: state.remainingMs), state: state)
         } catch {
             consecutiveFailures += 1
             let backoff = min(settings.minBackoffSec * pow(2, Double(consecutiveFailures - 1)), settings.maxBackoffSec)

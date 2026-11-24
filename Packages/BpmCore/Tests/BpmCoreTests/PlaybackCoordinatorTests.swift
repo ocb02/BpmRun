@@ -178,6 +178,40 @@ struct PlaybackCoordinatorTests {
         #expect(await coordinator.status == .noActiveDevice)
     }
 
+    @Test("적응형 폴링: 곡 끝이 멀면 최대 30초 쉬고, 큐 추가 구간 직전부터 5초 간격")
+    func adaptivePolling() async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock, settings: .init(adaptivePolling: true))
+        try await coordinator.begin(with: slow)
+        await coordinator.setTarget(fast)
+
+        await mock.set(state: playing("a", progress: 20_000))   // 180초 남음
+        #expect(await coordinator.tick().nextDelaySec == 30)
+        await mock.set(state: playing("a", progress: 160_000))  // 40초 남음 → 15초 뒤 (25초 남았을 때)
+        #expect(await coordinator.tick().nextDelaySec == 15)
+        await mock.set(state: playing("a", progress: 175_000))  // 25초 남음 → 5초
+        #expect(await coordinator.tick().nextDelaySec == 5)
+        await mock.set(state: playing("a", progress: 180_000))  // 20초 남음 → 큐 추가
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+
+    @Test("적응형 폴링을 따라가도 어떤 곡 길이에서든 큐 추가 구간을 놓치지 않는다", arguments: [45_000, 61_000, 200_000, 333_000])
+    func adaptiveNeverMissesWindow(durationMs: Int) async throws {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock, settings: .init(adaptivePolling: true))
+        try await coordinator.begin(with: slow)
+        await coordinator.setTarget(fast)
+        var progress = 0
+        var enqueued = false
+        while progress < durationMs {
+            await mock.set(state: playing("a", progress: progress, duration: durationMs))
+            let r = await coordinator.tick()
+            if r.enqueuedBandID != nil { enqueued = true; break }
+            progress += Int(r.nextDelaySec * 1000) + 300  // 네트워크 지연 0.3초 가정
+        }
+        #expect(enqueued)
+    }
+
     @Test("틱 결과에 재생 상태를 담아 화면이 쓸 수 있게 한다")
     func tickCarriesState() async throws {
         let mock = MockPlaybackController()
