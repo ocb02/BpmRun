@@ -63,6 +63,8 @@ public enum WatchToPhone: Codable, Sendable, Equatable {
     case runPaused
     case runResumed
     case runEnded
+    /// 끝난 러닝의 전체 기록. 종료 직후 한 번 보낸다 (아이폰이 꺼져 있으면 다음 실행 때 도착).
+    case runRecord(RunRecord)
 }
 
 /// 지금 재생 중인 노래 (워치 → 아이폰).

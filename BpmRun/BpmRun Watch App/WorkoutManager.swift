@@ -26,6 +26,8 @@ final class WorkoutManager {
     private let tokenStore = SyncingTokenStore(base: KeychainTokenStore())
     private var engine: SelectionEngine?
     private var sampleCount = 0
+    /// 이번 러닝의 전체 기록. 종료 시 아이폰에 보내 '노래 전환 기록'으로 남긴다.
+    private var record: RunRecord?
 
     // Spotify
     private var bands: [BpmBand] = []
@@ -94,7 +96,9 @@ final class WorkoutManager {
             try await provider.requestAuthorization()
             try await provider.start()
             phase = .running
-            bridge.send(.runStarted(startDate: Date()))
+            let startDate = Date()
+            record = RunRecord(startDate: startDate)
+            bridge.send(.runStarted(startDate: startDate))
         } catch {
             errorMessage = "운동을 시작하지 못했어요. 건강 데이터 권한을 확인해 주세요."
             coordinator = nil
@@ -116,8 +120,16 @@ final class WorkoutManager {
         pollTask?.cancel()
         pollTask = nil
         coordinator = nil
+        // 세션을 끝내면 운동 시간이 사라지므로 먼저 읽는다
+        let activeDuration = provider.elapsedTime
+        let meters = distanceMeters
         await provider.stop()
         bridge.send(.runEnded)
+        if var record, !record.isEmpty {
+            record.finish(activeDurationSec: activeDuration, distanceMeters: meters)
+            bridge.send(.runRecord(record))
+        }
+        record = nil
         engine = nil
         phase = .idle
     }
@@ -199,6 +211,8 @@ final class WorkoutManager {
         heartRate = sample.bpm
         let decision = engine.ingest(sample)
         sampleCount += 1
+        record?.append(elapsedSec: decision.elapsedSec, heartRate: sample.bpm,
+                       band: decision.targetBand, didSwitch: decision.didSwitch)
         let isFirst = targetBand == nil
         if decision.didSwitch || isFirst {
             targetBand = decision.targetBand

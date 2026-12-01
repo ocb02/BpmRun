@@ -10,21 +10,6 @@ struct PlaylistChoice: Codable, Equatable {
     let trackCount: Int?
 }
 
-/// 노래가 바뀐 기록 한 줄.
-struct SwitchEvent: Identifiable, Equatable {
-    let id = UUID()
-    let elapsedSec: TimeInterval
-    let heartRate: Int
-    let rangeText: String
-}
-
-/// 그래프용 심박수 점.
-struct HeartPoint: Identifiable, Equatable {
-    let id: Int
-    let elapsedSec: TimeInterval
-    let bpm: Double
-}
-
 /// 앱 전체 상태: 설정, Spotify 연결, 시뮬레이션.
 ///
 /// 흐름: SimulatedProvider(가짜 심박수) → SelectionEngine(목표 밴드) → PlaybackCoordinator(Spotify 전환)
@@ -91,9 +76,16 @@ final class AppModel {
     private(set) var nowPlayingTitle: String?
     private(set) var playbackProgress: Double?
     private(set) var statusMessage: String?
-    private(set) var events: [SwitchEvent] = []
-    private(set) var heartPoints: [HeartPoint] = []
     private(set) var elapsedSec: TimeInterval = 0
+
+    // MARK: - 기록
+
+    /// 지금(또는 방금 끝낸) 시뮬레이션·진행 중인 워치 러닝의 기록. 메모리에만 있다.
+    private(set) var liveRecord: RunRecord?
+    /// 지난 워치 러닝들, 최근 것부터. 워치가 러닝을 끝내며 보낸 전체 기록을 한 건씩 파일로 쌓아 둔다.
+    /// 시뮬레이션은 저장하지 않는다 — 발표 리허설이 실제 러닝 기록에 섞이지 않게.
+    private(set) var savedRuns: [RunRecord] = []
+    private let runStore = RunRecordStore.standard()
 
     private var engine: SelectionEngine?
     private var provider: SimulatedProvider?
@@ -114,6 +106,7 @@ final class AppModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        savedRuns = runStore.loadAll()
         // 실측값 (2026-11-23): 최고 심박수 180, 평소 걸음 수 165
         hrMax = defaults.object(forKey: Keys.hrMax) as? Double ?? 180
         baselineCadence = defaults.object(forKey: Keys.cadence) as? Double ?? 165
@@ -241,9 +234,8 @@ final class AppModel {
     // MARK: - 러닝 준비 (시뮬레이션·워치 공통)
 
     /// 기록을 비우고 Spotify 재생을 준비한다. 선곡에 쓸 밴드를 돌려준다.
-    private func prepareRun(source: RunSource) async -> [BpmBand] {
-        events = []
-        heartPoints = []
+    private func prepareRun(source: RunSource, startDate: Date = Date()) async -> [BpmBand] {
+        liveRecord = RunRecord(startDate: startDate)
         elapsedSec = 0
         targetBand = nil
         nowPlayingBand = nil
@@ -358,10 +350,10 @@ final class AppModel {
     /// 워치가 보낸 이벤트. 러닝 중 선곡 판단은 워치가 하고, 아이폰은 Spotify만 제어한다.
     private func handleWatch(_ event: WatchToPhone) {
         switch event {
-        case .runStarted:
+        case let .runStarted(startDate):
             Task {
                 if isRunning { await stop() }
-                _ = await prepareRun(source: .watch)
+                _ = await prepareRun(source: .watch, startDate: startDate)
             }
         case let .decision(bandID, bpm, elapsed, didSwitch):
             guard isWatchRun, let band = bands.first(where: { $0.id == bandID }) else { return }
@@ -378,7 +370,22 @@ final class AppModel {
             isWatchPaused = false
         case .runEnded:
             guard isWatchRun else { return }
+            // 아이폰이 받은 건 화면용으로 띄엄띄엄한 기록이다. 전체 기록은 .runRecord로 따로 온다
+            liveRecord = nil
             Task { await stop() }
+        case let .runRecord(record):
+            saveRun(record)
+        }
+    }
+
+    /// 워치가 보낸 러닝 전체 기록을 목록에 더한다.
+    private func saveRun(_ record: RunRecord) {
+        do {
+            guard try runStore.save(record) else { return }
+            savedRuns.append(record)
+            savedRuns.sort { $0.startDate > $1.startDate }
+        } catch {
+            statusMessage = "러닝 기록을 저장하지 못했어요."
         }
     }
 
@@ -394,14 +401,11 @@ final class AppModel {
     /// 선곡 결과 하나를 화면·기록·Spotify에 반영한다 (시뮬레이션·워치 공통).
     private func applyDecision(band: BpmBand, heartRate bpm: Double, elapsed: TimeInterval, didSwitch: Bool) {
         elapsedSec = elapsed
-        heartPoints.append(HeartPoint(id: heartPoints.count, elapsedSec: elapsed, bpm: bpm))
+        liveRecord?.append(elapsedSec: elapsed, heartRate: bpm, band: band, didSwitch: didSwitch)
 
         let isFirst = targetBand == nil
         guard didSwitch || isFirst else { return }
         targetBand = band
-        if !isFirst {
-            events.insert(SwitchEvent(elapsedSec: elapsed, heartRate: Int(bpm), rangeText: band.rangeText), at: 0)
-        }
 
         guard let coordinator else {
             // Spotify 없이 화면만: 첫 결정·자동 재생·워치 러닝에서는 바로 반영

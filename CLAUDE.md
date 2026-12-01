@@ -79,7 +79,12 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
   - HealthKit 사용 목적 문구는 워치·아이폰 Info.plist 모두에 있다 (없으면 권한 요청 시 크래시)
 - 워치 ↔ 아이폰 (`BpmCore/WatchMessages.swift`)
   - 아이폰 → 워치: `RunSettings`(최고 심박수·걸음 수·밴드+플레이리스트·Client ID)를 applicationContext로, 토큰은 transferUserInfo로
-  - 워치 → 아이폰: `WatchToPhone`(시작·선곡 결과·지금 노래·일시정지·종료). 화면·기록용일 뿐 제어하지 않는다
+  - 워치 → 아이폰: `WatchToPhone`(시작·선곡 결과·지금 노래·일시정지·종료·러닝 기록). 화면·기록용일 뿐 제어하지 않는다
+  - 러닝 기록(`BpmCore/RunRecord.swift`): 워치가 5초 간격 심박수 + 전환 지점을 모아 종료 시 통째로 보낸다.
+    종료 시 운동 세션의 거리·운동 시간(일시정지 제외)도 담는다. 평균 페이스 = 운동 시간 ÷ 거리 (`RunPace`, 워치 화면과 공용)
+    아이폰은 러닝마다 `Application Support/BpmRun/runs/run-<시작 ms>.json`으로 쌓아 '기록' 탭 목록에 보여준다.
+    예전 `last-run.json`은 처음 불러올 때 목록으로 옮긴다.
+    시뮬레이션은 저장하지 않고(리허설이 실제 기록에 섞이지 않게, 거리는 "—"), 1분 미만 러닝·중복 도착은 무시한다
   - 러닝 중 Spotify 제어는 워치만 한다. 아이폰이 Spotify를 부르는 건 시뮬레이션 모드뿐
 - 의존성: Swift Package Manager만. CocoaPods 쓰지 않는다
 - Spotify: **Web API 직접 호출 + PKCE**. iOS SDK는 쓰지 않는다
