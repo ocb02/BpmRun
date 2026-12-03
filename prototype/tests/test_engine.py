@@ -37,8 +37,9 @@ class ZoneTests(unittest.TestCase):
     def test_bands_relative_to_baseline(self):
         bands = make_bands(164, SelectionParams().cadence_multipliers)
         self.assertEqual([(b.low_bpm, b.high_bpm) for b in bands],
-                         [(155, 159), (162, 166), (169, 173), (173, 177), (178, 182)])
-        self.assertEqual(nearest_band_index(bands, 164), 1)
+                         [(142, 146), (152, 156), (162, 166), (170, 174), (178, 182)])
+        # 평소 케이던스는 3단계('기본 페이스') 중심 (2026-12-03 재조정)
+        self.assertEqual(nearest_band_index(bands, 164), 2)
         self.assertEqual(nearest_band_index(bands, 200), 4)
 
 

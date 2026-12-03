@@ -213,7 +213,7 @@ struct MusicView: View {
     }
 }
 
-/// 지금 노래 구간: "♪ 기본 페이스 162–168". 이름이 주인공, BPM 범위는 보조.
+/// 지금 노래 구간: "♪ 기본 페이스 161–169". 이름이 주인공, BPM 범위는 보조.
 struct BandLabel: View {
     let band: BpmBand?
 

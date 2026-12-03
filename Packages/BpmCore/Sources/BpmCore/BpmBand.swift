@@ -40,7 +40,7 @@ public struct BpmBand: Sendable, Identifiable, Equatable, Codable {
 extension BpmBand {
     /// 빈틈없이 이어진 밴드 (낮은 BPM 순). 플레이리스트를 만들 때 쓰는 구간이다.
     /// 경계는 이웃한 존별 목표 케이던스의 중간값. 양 끝은 목표 ± `edgeMargin`.
-    /// 예: 기준 165 → 155–161 / 162–168 / 169–174 / 175–179 / 180–185
+    /// 예: 기준 165 → 142–150 / 151–160 / 161–169 / 170–177 / 178–185
     public static func contiguousBands(
         baselineCadence: Double,
         params: SelectionParams = SelectionParams(),
@@ -58,7 +58,7 @@ extension BpmBand {
         }
     }
 
-    /// 화면 표시용 "155–161".
+    /// 화면 표시용 "142–150".
     public var rangeText: String { "\(lowBpm)–\(highBpm)" }
 
     /// 5단계 구간 이름, 낮은 BPM부터. 발표 자료와 같은 이름이다.
@@ -78,7 +78,7 @@ extension BpmBand {
 
     public var step: Int? { Self.step(forID: id) }
     public var name: String? { Self.name(forID: id) }
-    /// 이름이 있으면 이름, 없으면 "162–168 BPM".
+    /// 이름이 있으면 이름, 없으면 "161–169 BPM".
     public var displayName: String { name ?? "\(rangeText) BPM" }
 }
 

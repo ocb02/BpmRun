@@ -10,10 +10,10 @@
   "boundary_margin_bpm": 3.0,
   "sustain_sec": 45.0,
   "cadence_multipliers": {
-   "1": 0.96,
-   "2": 1.0,
-   "3": 1.04,
-   "4": 1.07,
+   "1": 0.88,
+   "2": 0.94,
+   "3": 1.0,
+   "4": 1.05,
    "5": 1.1
   }
  },
@@ -27,23 +27,23 @@
  "bands": [
   {
    "id": "band1",
-   "low_bpm": 155,
-   "high_bpm": 159
+   "low_bpm": 142,
+   "high_bpm": 146
   },
   {
    "id": "band2",
+   "low_bpm": 152,
+   "high_bpm": 156
+  },
+  {
+   "id": "band3",
    "low_bpm": 162,
    "high_bpm": 166
   },
   {
-   "id": "band3",
-   "low_bpm": 169,
-   "high_bpm": 173
-  },
-  {
    "id": "band4",
-   "low_bpm": 173,
-   "high_bpm": 177
+   "low_bpm": 170,
+   "high_bpm": 174
   },
   {
    "id": "band5",

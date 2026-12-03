@@ -29,7 +29,7 @@ struct ZoneAndBandTests {
     @Test("빈틈없는 밴드: 기준 165 → 플레이리스트 구간표와 같다")
     func contiguousBands() {
         let bands = BpmBand.contiguousBands(baselineCadence: 165)
-        #expect(bands.map(\.rangeText) == ["155–161", "162–168", "169–174", "175–179", "180–185"])
+        #expect(bands.map(\.rangeText) == ["142–150", "151–160", "161–169", "170–177", "178–185"])
         for (a, b) in zip(bands, bands.dropFirst()) {
             #expect(b.lowBpm == a.highBpm + 1)
         }
@@ -37,8 +37,9 @@ struct ZoneAndBandTests {
 
     @Test func bandsRelativeToBaseline() {
         let bands = BpmBand.defaultBands(baselineCadence: 164)
-        #expect(bands.map { [$0.lowBpm, $0.highBpm] } == [[155, 159], [162, 166], [169, 173], [173, 177], [178, 182]])
-        #expect(bands.nearestIndex(to: 164) == 1)
+        #expect(bands.map { [$0.lowBpm, $0.highBpm] } == [[142, 146], [152, 156], [162, 166], [170, 174], [178, 182]])
+        // 평소 케이던스는 3단계('기본 페이스') 중심 (2026-12-03 재조정)
+        #expect(bands.nearestIndex(to: 164) == 2)
         #expect(bands.nearestIndex(to: 200) == 4)
     }
 }

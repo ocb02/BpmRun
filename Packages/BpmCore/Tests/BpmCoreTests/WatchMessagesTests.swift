@@ -9,7 +9,7 @@ struct WatchMessagesTests {
         let events: [WatchToPhone] = [
             .runStarted(startDate: Date(timeIntervalSinceReferenceDate: 1000)),
             .decision(bandID: "band4", heartRate: 152, elapsedSec: 600, didSwitch: true),
-            .nowPlaying(NowPlaying(title: "곡", bandRange: "175–179", notice: nil)),
+            .nowPlaying(NowPlaying(title: "곡", bandRange: "170–177", notice: nil)),
             .runPaused, .runResumed, .runEnded,
         ]
         for event in events {
@@ -18,7 +18,7 @@ struct WatchMessagesTests {
             #expect(back == event)
         }
 
-        let now = NowPlaying(title: "곡", bandRange: "175–179", notice: nil)
+        let now = NowPlaying(title: "곡", bandRange: "170–177", notice: nil)
         let dict = WatchMessageCodec.pack(now, key: WatchMessageCodec.nowPlayingKey)
         #expect(WatchMessageCodec.unpack(NowPlaying.self, from: dict[WatchMessageCodec.nowPlayingKey] as? Data) == now)
     }
@@ -27,7 +27,7 @@ struct WatchMessagesTests {
     func fallback() {
         let s = RunSettings.fallback
         #expect(s.hrMax == 180)
-        #expect(s.bpmBands.map(\.rangeText) == ["155–161", "162–168", "169–174", "175–179", "180–185"])
+        #expect(s.bpmBands.map(\.rangeText) == ["142–150", "151–160", "161–169", "170–177", "178–185"])
     }
 
     @Test("워치가 받은 설정으로 만든 엔진은 아이폰 밴드 ID로 결과를 낸다")

@@ -30,8 +30,10 @@ public struct SelectionParams: Sendable, Equatable {
         self.cadenceMultipliers = cadenceMultipliers
     }
 
+    /// 고점 +10%는 유지하고 저점을 내려 5단계를 아래로 펼친다. Zone 3('기본 페이스')이 평소 케이던스(×1.00) 중심.
+    /// 2026-12-03 재조정 (전: 0.96/1.00/1.04/1.07/1.10). 근거: Obsidian `의사결정.md` 2026-12-03.
     public static let defaultCadenceMultipliers: [Zone: Double] = [
-        .z1: 0.96, .z2: 1.00, .z3: 1.04, .z4: 1.07, .z5: 1.10,
+        .z1: 0.88, .z2: 0.94, .z3: 1.00, .z4: 1.05, .z5: 1.10,
     ]
 
     public func cadenceMultiplier(for zone: Zone) -> Double {

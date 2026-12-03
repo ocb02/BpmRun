@@ -15,7 +15,7 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         public let elapsedSec: Double
         public let heartRate: Double
         public let bandID: String
-        /// 바뀐 노래 구간의 BPM 범위 ("169–174").
+        /// 바뀐 노래 구간의 BPM 범위 ("161–169").
         public let bandRange: String
         /// 사용자가 '다음 곡' 버튼으로 넘겼다. 예전 기록에는 키가 없다 → nil = 자동 전환.
         public var manual: Bool? = nil
