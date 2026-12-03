@@ -16,6 +16,9 @@ import Foundation
 /// 선곡 엔진의 구간 판단은 건드리지 않으므로 버튼을 눌러도 구간 전환이 빨라지지 않는다.
 /// 음악 일시정지 중에는 폴링이 예약하지 않는다 (재생 중이 아니면 판단하지 않음).
 ///
+/// 재생 시작(`startPlayback`): Spotify가 꺼져 있어 첫 재생이 실패하면 심박수가 들어올 때마다 그 순간의 목표 밴드로
+/// 다시 시도한다. 기기 없음은 계속, 429는 알려준 시간만큼 기다렸다가, 로그인 만료·Premium 아님은 중단한다.
+///
 /// 오류: 레이트 리밋은 `Retry-After`와 지수 백오프 중 긴 쪽만큼 기다린다. 기기 없음·네트워크 오류는
 /// 상태로 알리고 다음 폴링에서 다시 시도한다. 앱을 죽이지 않는다.
 public actor PlaybackCoordinator {
@@ -38,14 +41,18 @@ public actor PlaybackCoordinator {
         public var adaptivePolling: Bool
         /// 적응형 폴링에서 가장 길게 쉬는 시간. 목표가 바뀌거나 사용자가 곡을 넘겨도 이 안에 알아챈다.
         public var maxIdleDelaySec: Double
+        /// 기기가 없어 재생 시작이 실패했을 때 다음 시도까지 최소 간격 (앞 시도 시작 기준).
+        /// 워치 심박수(5초 간격)마다 다시 시도하되, 빨리 감는 시뮬레이션이 Spotify를 몰아치지 않게 한다.
+        public var startRetryIntervalSec: Double
 
         public init(pollIntervalSec: Double = 5, minBackoffSec: Double = 5, maxBackoffSec: Double = 60,
-                    adaptivePolling: Bool = false, maxIdleDelaySec: Double = 30) {
+                    adaptivePolling: Bool = false, maxIdleDelaySec: Double = 30, startRetryIntervalSec: Double = 4) {
             self.pollIntervalSec = pollIntervalSec
             self.minBackoffSec = minBackoffSec
             self.maxBackoffSec = maxBackoffSec
             self.adaptivePolling = adaptivePolling
             self.maxIdleDelaySec = maxIdleDelaySec
+            self.startRetryIntervalSec = startRetryIntervalSec
         }
 
         /// 재생 중일 때 다음 폴링까지: 적응형이면 지금 곡이 끝난 직후(새 곡 감지)까지 쉬되 `maxIdleDelaySec`를 넘지 않는다.
@@ -54,6 +61,20 @@ public actor PlaybackCoordinator {
             let untilNextTrack = Double(remainingMs) / 1000 + 1
             return min(max(untilNextTrack, pollIntervalSec), maxIdleDelaySec)
         }
+    }
+
+    /// `startPlayback` 한 번의 결과.
+    public enum StartAttempt: Sendable, Equatable {
+        /// 이번 시도로 재생을 시작했다 → 폴링을 시작한다
+        case started
+        /// 이미 재생을 시작했다 → 평소 흐름 (`setTarget`)
+        case alreadyStarted
+        /// 이번엔 시도하지 않았다: 앞 요청이 진행 중이거나, 429·오류 뒤 기다리는 중
+        case skipped
+        /// 시도했지만 실패했다. 다음 심박수 때 다시 시도한다 (안내는 `status`)
+        case willRetry
+        /// 다시 시도해도 안 되는 실패 (로그인 만료·Premium 아님) → 재시도 중단, 안내만
+        case gaveUp
     }
 
     public struct TickResult: Sendable, Equatable {
@@ -70,6 +91,13 @@ public actor PlaybackCoordinator {
 
     public let settings: Settings
     private let controller: any PlaybackController
+    private let now: @Sendable () -> Date
+    // 재생 시작 재시도
+    private var hasStarted = false
+    private var startInFlight = false
+    private var startGaveUp = false
+    private var nextStartAllowedAt: Date?
+    private var startFailures = 0
     private var target: BpmBand?
     /// 이 곡에 대해서는 판단을 끝냈다 (예약했거나, 예약이 필요 없었다).
     private var handledTrackURI: String?
@@ -84,9 +112,11 @@ public actor PlaybackCoordinator {
         didSet { if status != oldValue { statusHandler?(status) } }
     }
 
-    public init(controller: any PlaybackController, settings: Settings = Settings()) {
+    public init(controller: any PlaybackController, settings: Settings = Settings(),
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.controller = controller
         self.settings = settings
+        self.now = now
     }
 
     public func setStatusHandler(_ handler: (@Sendable (Status) -> Void)?) {
@@ -111,10 +141,54 @@ public actor PlaybackCoordinator {
         consecutiveFailures = 0
         do {
             try await controller.play(playlistURI: uri)
+            hasStarted = true
             status = .playing(trackName: nil, targetBandID: band.id)
         } catch {
             status = Self.status(for: error, retryAfter: settings.minBackoffSec)
             throw error
+        }
+    }
+
+    /// 재생 시작을 시도한다. 아직 재생 전이면 심박수가 들어올 때마다 그 순간의 목표 밴드로 부른다.
+    /// 아이폰 Spotify를 켜기 전에 러닝을 시작해도, 노래를 트는 순간 다음 심박수에서 첫 구간 플레이리스트가 붙는다.
+    /// - 활성 기기 없음 → 계속 다시 시도 (앞 시도 시작부터 `startRetryIntervalSec` 뒤부터)
+    /// - 429 → Spotify가 알려준 시간만큼 기다린다 (없으면 지수 백오프)
+    /// - 로그인 만료·Premium 아님 → 중단
+    /// - 그 밖의 오류(네트워크 등) → 지수 백오프(5→60초) 뒤 다시 시도
+    /// - 앞 요청이 끝나기 전에는 새로 시도하지 않는다
+    public func startPlayback(with band: BpmBand) async -> StartAttempt {
+        if hasStarted { return .alreadyStarted }
+        if startGaveUp { return .gaveUp }
+        if startInFlight { return .skipped }
+        let attemptedAt = now()
+        if let nextStartAllowedAt, attemptedAt < nextStartAllowedAt { return .skipped }
+
+        startInFlight = true
+        defer { startInFlight = false }
+        do {
+            try await begin(with: band)
+            startFailures = 0
+            nextStartAllowedAt = nil
+            return .started
+        } catch {
+            switch error {
+            case PlaybackError.noActiveDevice:
+                nextStartAllowedAt = attemptedAt.addingTimeInterval(settings.startRetryIntervalSec)
+                return .willRetry
+            case PlaybackError.authorizationRequired, PlaybackError.premiumRequired:
+                startGaveUp = true
+                return .gaveUp
+            default:
+                startFailures += 1
+                let backoff = min(settings.minBackoffSec * pow(2, Double(startFailures - 1)), settings.maxBackoffSec)
+                var wait = backoff
+                if case let PlaybackError.rateLimited(retryAfter) = error, let retryAfter {
+                    wait = retryAfter
+                    status = .rateLimited(retryAfterSec: retryAfter)
+                }
+                nextStartAllowedAt = now().addingTimeInterval(wait)
+                return .willRetry
+            }
         }
     }
 

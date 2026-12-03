@@ -404,29 +404,38 @@ final class AppModel {
         liveRecord?.append(elapsedSec: elapsed, heartRate: bpm, band: band, didSwitch: didSwitch)
 
         let isFirst = targetBand == nil
-        guard didSwitch || isFirst else { return }
-        targetBand = band
+        let targetChanged = didSwitch || isFirst
+        if targetChanged { targetBand = band }
 
         guard let coordinator else {
             // Spotify 없이 화면만: 첫 결정·자동 재생·워치 러닝에서는 바로 반영
             // 워치 러닝이면 지금 노래는 워치가 .nowPlaying으로 알려준다
-            if !isWatchRun && (isFirst || isAutoPlaying) { nowPlayingBand = band }
+            if targetChanged && !isWatchRun && (isFirst || isAutoPlaying) { nowPlayingBand = band }
             return
         }
-        if !hasBegunPlayback {
-            hasBegunPlayback = true
-            Task {
-                do {
-                    try await coordinator.begin(with: band)
-                    nowPlayingBand = band
-                    if pollTask == nil { startPolling() }
-                } catch {
-                    statusMessage = message(for: await coordinator.status)
-                    hasBegunPlayback = false
-                }
+        if hasBegunPlayback {
+            if targetChanged { Task { await coordinator.setTarget(band) } }
+            return
+        }
+        // 아직 재생 전(Spotify가 꺼져 있었다): 심박수마다 그 순간의 목표 구간으로 다시 시도한다.
+        // 빨리 감기여도 최소 4초 간격·429 대기·로그인 만료 시 중단은 코디네이터가 지킨다
+        Task {
+            let attempt = await coordinator.startPlayback(with: band)
+            guard self.coordinator === coordinator else { return }
+            switch attempt {
+            case .started:
+                hasBegunPlayback = true
+                if let targetBand { await coordinator.setTarget(targetBand) }
+                nowPlayingBand = band
+                statusMessage = nil
+                if pollTask == nil { startPolling() }
+            case .willRetry, .gaveUp:
+                let status = await coordinator.status
+                statusMessage = message(for: status)
+                if case .authorizationRequired = status { isLoggedIn = false }
+            case .alreadyStarted, .skipped:
+                break
             }
-        } else {
-            Task { await coordinator.setTarget(band) }
         }
     }
 

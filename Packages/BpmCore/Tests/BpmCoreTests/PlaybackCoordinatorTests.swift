@@ -18,12 +18,32 @@ actor MockPlaybackController: PlaybackController {
     var nextState: PlaybackState?
     var stateError: Error?
     var enqueueError: Error?
+    var playError: Error?
+    /// true면 play가 `releasePlay()`까지 끝나지 않는다 (요청이 겹치는 상황 재현).
+    var holdPlay = false
+    private var playGate: CheckedContinuation<Void, Never>?
 
     func set(state: PlaybackState?) { nextState = state; stateError = nil }
     func set(stateError: Error?) { self.stateError = stateError }
     func set(enqueueError: Error?) { self.enqueueError = enqueueError }
+    func set(playError: Error?) { self.playError = playError }
+    func set(holdPlay: Bool) { self.holdPlay = holdPlay }
+    var isPlayHeld: Bool { playGate != nil }
+    func releasePlay() {
+        holdPlay = false
+        playGate?.resume()
+        playGate = nil
+    }
 
-    func play(playlistURI: String) async throws { calls.append(.play(playlistURI)) }
+    func play(playlistURI: String) async throws {
+        calls.append(.play(playlistURI))
+        if holdPlay { await withCheckedContinuation { playGate = $0 } }
+        if let playError { throw playError }
+    }
+
+    var plays: [String] {
+        calls.compactMap { if case let .play(uri) = $0 { uri } else { nil } }
+    }
 
     func enqueueNext(fromPlaylist uri: String) async throws {
         if let enqueueError { throw enqueueError }
@@ -470,5 +490,117 @@ struct PlaybackCoordinatorUserControlTests {
         #expect(await mock.calls.last == .resume)
         await mock.set(state: playing("a"))
         #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+}
+
+/// 테스트에서 시간을 직접 움직이는 시계.
+final class TestClock: @unchecked Sendable {
+    var date = Date(timeIntervalSinceReferenceDate: 0)
+    func advance(_ sec: Double) { date = date.addingTimeInterval(sec) }
+}
+
+@Suite("PlaybackCoordinator — 재생 시작 자동 재시도")
+struct PlaybackStartRetryTests {
+    let slow = BpmBand(id: "band2", lowBpm: 162, highBpm: 166, playlistURI: "spotify:playlist:slow")
+    let fast = BpmBand(id: "band4", lowBpm: 173, highBpm: 177, playlistURI: "spotify:playlist:fast")
+
+    func make() -> (MockPlaybackController, PlaybackCoordinator, TestClock) {
+        let mock = MockPlaybackController()
+        let clock = TestClock()
+        return (mock, PlaybackCoordinator(controller: mock, now: { clock.date }), clock)
+    }
+
+    @Test("기기가 없으면 심박수마다(5초) 다시 시도하고, 노래를 트는 순간 그때의 목표 구간으로 시작한다")
+    func retriesUntilDeviceAppears() async {
+        let (mock, coordinator, clock) = make()
+        await mock.set(playError: PlaybackError.noActiveDevice)
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        #expect(await coordinator.status == .noActiveDevice)
+        clock.advance(5)
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+
+        await mock.set(playError: nil)  // 아이폰에서 노래를 틀었다
+        clock.advance(5)
+        #expect(await coordinator.startPlayback(with: fast) == .started)
+        #expect(await mock.plays == ["spotify:playlist:slow", "spotify:playlist:slow", "spotify:playlist:fast"])
+        #expect(await coordinator.status == .playing(trackName: nil, targetBandID: "band4"))
+    }
+
+    @Test("성공하면 재시도를 끝내고 평소 흐름으로 — 더는 재생을 다시 시작하지 않는다")
+    func stopsAfterSuccess() async {
+        let (mock, coordinator, clock) = make()
+        #expect(await coordinator.startPlayback(with: slow) == .started)
+        clock.advance(5)
+        #expect(await coordinator.startPlayback(with: fast) == .alreadyStarted)
+        #expect(await mock.plays.count == 1)
+    }
+
+    @Test("빨리 감는 시뮬레이션에서도 기기 없음 재시도는 4초 간격을 넘지 않는다")
+    func deviceRetryInterval() async {
+        let (mock, coordinator, clock) = make()
+        await mock.set(playError: PlaybackError.noActiveDevice)
+        await coordinator.startPlayback(with: slow)
+        clock.advance(0.5)
+        #expect(await coordinator.startPlayback(with: slow) == .skipped)
+        clock.advance(3.5)
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        #expect(await mock.plays.count == 2)
+    }
+
+    @Test("429: Spotify가 알려준 시간만큼 기다렸다가 다시 시도한다")
+    func rateLimitedWaits() async {
+        let (mock, coordinator, clock) = make()
+        await mock.set(playError: PlaybackError.rateLimited(retryAfterSec: 30))
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        #expect(await coordinator.status == .rateLimited(retryAfterSec: 30))
+        clock.advance(25)
+        #expect(await coordinator.startPlayback(with: slow) == .skipped)
+        await mock.set(playError: nil)
+        clock.advance(5)
+        #expect(await coordinator.startPlayback(with: slow) == .started)
+        #expect(await mock.plays.count == 2)
+    }
+
+    @Test("그 밖의 오류는 5→10→20초로 늘려 가며 다시 시도한다")
+    func otherErrorsBackOff() async {
+        struct Offline: Error {}
+        let (mock, coordinator, clock) = make()
+        await mock.set(playError: Offline())
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        clock.advance(4.9)
+        #expect(await coordinator.startPlayback(with: slow) == .skipped)
+        clock.advance(0.1)
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        clock.advance(9.9)
+        #expect(await coordinator.startPlayback(with: slow) == .skipped)
+        clock.advance(0.1)
+        #expect(await coordinator.startPlayback(with: slow) == .willRetry)
+        #expect(await mock.plays.count == 3)
+    }
+
+    @Test("로그인 만료·Premium 아님은 재시도를 멈추고 안내만 한다", arguments: [
+        PlaybackError.authorizationRequired, PlaybackError.premiumRequired,
+    ])
+    func givesUp(error: PlaybackError) async {
+        let (mock, coordinator, clock) = make()
+        await mock.set(playError: error)
+        #expect(await coordinator.startPlayback(with: slow) == .gaveUp)
+        clock.advance(60)
+        #expect(await coordinator.startPlayback(with: slow) == .gaveUp)
+        #expect(await mock.plays.count == 1)
+        #expect(await coordinator.status == (error == .premiumRequired ? .premiumRequired : .authorizationRequired))
+    }
+
+    @Test("앞 요청이 끝나기 전에는 새로 시도하지 않는다")
+    func noOverlap() async throws {
+        let (mock, coordinator, _) = make()
+        await mock.set(holdPlay: true)
+        let first = Task { await coordinator.startPlayback(with: slow) }
+        while !(await mock.isPlayHeld) { await Task.yield() }
+
+        #expect(await coordinator.startPlayback(with: fast) == .skipped)
+        await mock.releasePlay()
+        #expect(await first.value == .started)
+        #expect(await mock.plays == ["spotify:playlist:slow"])
     }
 }

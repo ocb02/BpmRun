@@ -342,37 +342,47 @@ final class WorkoutManager {
         record?.append(elapsedSec: decision.elapsedSec, heartRate: sample.bpm,
                        band: decision.targetBand, didSwitch: decision.didSwitch)
         let isFirst = targetBand == nil
-        if decision.didSwitch || isFirst {
+        let targetChanged = decision.didSwitch || isFirst
+        if targetChanged {
             targetBand = decision.targetBand
-            applyToSpotify(decision.targetBand)
             if coordinator == nil {
                 nowBand = decision.targetBand
                 setNowPlaying(title: nil, notice: nowPlaying?.notice)
             }
         }
+        applyToSpotify(decision.targetBand, targetChanged: targetChanged)
         if decision.didSwitch || sampleCount % Self.displayUpdateEvery == 0 {
             bridge.send(.decision(bandID: decision.targetBand.id, heartRate: sample.bpm,
                                   elapsedSec: decision.elapsedSec, didSwitch: decision.didSwitch))
         }
     }
 
-    private func applyToSpotify(_ band: BpmBand) {
+    /// 재생이 붙은 뒤에는 구간이 바뀔 때만 목표를 넘긴다.
+    /// 아직 재생 전이면(아이폰 Spotify가 꺼져 있었다) 심박수마다(5초) 그 순간의 목표 구간으로 재생 시작을 다시 시도한다.
+    /// 겹침 방지·429 대기·로그인 만료 시 중단은 코디네이터가 판단한다.
+    private func applyToSpotify(_ band: BpmBand, targetChanged: Bool) {
         guard let coordinator else { return }
         if hasBegunPlayback {
-            Task { await coordinator.setTarget(band) }
+            if targetChanged { Task { await coordinator.setTarget(band) } }
             return
         }
-        hasBegunPlayback = true
         Task {
-            do {
-                try await coordinator.begin(with: band)
+            let attempt = await coordinator.startPlayback(with: band)
+            // 그사이 러닝이 끝났으면 무시한다
+            guard self.coordinator === coordinator else { return }
+            switch attempt {
+            case .started:
+                hasBegunPlayback = true
+                // 요청하는 동안 구간이 바뀌었으면 새 목표를 넘긴다
+                if let targetBand { await coordinator.setTarget(targetBand) }
                 nowBand = band
                 isMusicPlaying = true
                 setNowPlaying(title: nil, notice: nil)
                 startPolling()
-            } catch {
-                hasBegunPlayback = false
+            case .willRetry, .gaveUp:
                 setNowPlaying(title: nil, notice: Self.notice(for: await coordinator.status))
+            case .alreadyStarted, .skipped:
+                break
             }
         }
     }
