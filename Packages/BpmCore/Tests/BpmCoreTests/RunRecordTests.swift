@@ -32,6 +32,31 @@ struct RunRecordTests {
         #expect(r.durationSec == 10)
     }
 
+    @Test("직접 넘긴 곡은 마지막 심박수 시점에 수동 표시로 남고, 자동 전환과 따로 센다")
+    func manualSkip() throws {
+        var r = RunRecord(startDate: Date(timeIntervalSinceReferenceDate: 0))
+        r.appendManualSkip(band: bands[1])  // 첫 심박수 전 → 남기지 않음
+        r.append(elapsedSec: 0, heartRate: 120, band: bands[0], didSwitch: true)
+        r.append(elapsedSec: 5, heartRate: 150, band: bands[2], didSwitch: true)
+        r.appendManualSkip(band: bands[2])
+        #expect(r.switches.count == 2)
+        #expect(r.switches[1] == .init(elapsedSec: 5, heartRate: 150, bandID: bands[2].id,
+                                       bandRange: bands[2].rangeText, manual: true))
+        #expect(r.automaticSwitchCount == 1)
+        #expect(r.manualSkipCount == 1)
+
+        let decoded = try JSONDecoder().decode(RunRecord.self, from: JSONEncoder().encode(r))
+        #expect(decoded == r)
+    }
+
+    @Test("수동 표시가 없는 예전 기록의 전환은 자동 전환으로 읽힌다")
+    func legacySwitchIsAutomatic() throws {
+        let json = #"{"startDate":0,"samples":[{"elapsedSec":0,"heartRate":120}],"switches":[{"elapsedSec":0,"heartRate":120,"bandID":"b","bandRange":"160–165"}]}"#
+        let r = try JSONDecoder().decode(RunRecord.self, from: Data(json.utf8))
+        #expect(r.switches.first?.isManual == false)
+        #expect(r.automaticSwitchCount == 1)
+    }
+
     @Test("저장한 기록을 그대로 불러온다")
     func saveAndLoad() throws {
         let store = makeStore()

@@ -10,13 +10,17 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
         public let heartRate: Double
     }
 
-    /// 목표 구간이 바뀐 지점.
+    /// 노래가 바뀐 지점: 선곡 엔진이 목표 구간을 바꿨거나, 사용자가 워치에서 '다음 곡'을 눌렀다.
     public struct Switch: Codable, Sendable, Equatable {
         public let elapsedSec: Double
         public let heartRate: Double
         public let bandID: String
         /// 바뀐 노래 구간의 BPM 범위 ("169–174").
         public let bandRange: String
+        /// 사용자가 '다음 곡' 버튼으로 넘겼다. 예전 기록에는 키가 없다 → nil = 자동 전환.
+        public var manual: Bool? = nil
+
+        public var isManual: Bool { manual ?? false }
     }
 
     public let startDate: Date
@@ -53,6 +57,19 @@ public struct RunRecord: Codable, Sendable, Equatable, Identifiable {
                                    bandID: band.id, bandRange: band.rangeText))
         }
     }
+
+    /// 사용자가 '다음 곡'을 눌러 넘긴 지점. 넘긴 뒤 나오는 곡은 지금 목표 구간(`band`)의 곡이다.
+    /// 시간·심박수는 마지막 심박수 샘플 것을 쓴다 (5초 안쪽). 첫 심박수 전이면 남기지 않는다.
+    public mutating func appendManualSkip(band: BpmBand) {
+        guard let last = samples.last else { return }
+        switches.append(Switch(elapsedSec: last.elapsedSec, heartRate: last.heartRate,
+                               bandID: band.id, bandRange: band.rangeText, manual: true))
+    }
+
+    /// 선곡 엔진이 구간을 바꾼 횟수 (직접 넘긴 곡 제외).
+    public var automaticSwitchCount: Int { switches.count { !$0.isManual } }
+    /// 사용자가 '다음 곡'으로 넘긴 횟수.
+    public var manualSkipCount: Int { switches.count { $0.isManual } }
 
     /// 러닝이 끝날 때 운동 세션의 운동 시간·거리를 남긴다 (워치).
     public mutating func finish(activeDurationSec: Double, distanceMeters: Double) {

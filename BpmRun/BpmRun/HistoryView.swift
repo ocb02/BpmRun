@@ -124,20 +124,22 @@ private struct RunRecordDetail: View {
             chart
             if !record.switches.isEmpty {
                 list
-                Text("오른쪽 숫자 = 바뀐 노래의 BPM")
+                Text(record.manualSkipCount > 0
+                     ? "오른쪽 숫자 = 바뀐 노래의 BPM · 직접 넘김 = 워치에서 다음 곡을 누른 곳 (\(record.manualSkipCount)곡)"
+                     : "오른쪽 숫자 = 바뀐 노래의 BPM")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
             }
         }
     }
 
-    /// 상단 요약: 시간 · 거리 · 평균 페이스 · 노래 전환 횟수. 거리를 모르면(시뮬레이션) "—".
+    /// 상단 요약: 시간 · 거리 · 평균 페이스 · 노래 전환 횟수(선곡 엔진이 바꾼 것만). 거리를 모르면(시뮬레이션) "—".
     private var stats: some View {
         HStack(alignment: .top, spacing: 8) {
             StatTile(label: "시간", value: record.exerciseSec.clockText, unit: nil)
             StatTile(label: "거리", value: record.pace?.distanceText ?? "—", unit: record.pace == nil ? nil : "km")
             StatTile(label: "평균 페이스", value: record.pace?.paceText ?? "—", unit: record.pace == nil ? nil : "/km")
-            StatTile(label: "노래 전환", value: "\(record.switches.count)", unit: "번")
+            StatTile(label: "노래 전환", value: "\(record.automaticSwitchCount)", unit: "번")
         }
         .padding(16)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
@@ -154,9 +156,10 @@ private struct RunRecordDetail: View {
     private var chart: some View {
         Chart {
             ForEach(Array(record.switches.enumerated()), id: \.offset) { _, change in
+                // 직접 넘긴 곡은 회색 점선으로 구분한다
                 RuleMark(x: .value("시간", change.elapsedSec / 60))
-                    .foregroundStyle(Theme.music.opacity(0.7))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+                    .foregroundStyle(change.isManual ? Theme.secondary.opacity(0.6) : Theme.music.opacity(0.7))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: change.isManual ? [1, 3] : [3, 4]))
             }
             ForEach(Array(record.samples.enumerated()), id: \.offset) { _, sample in
                 LineMark(x: .value("시간", sample.elapsedSec / 60), y: .value("심박수", sample.heartRate))
@@ -182,6 +185,11 @@ private struct RunRecordDetail: View {
                         .foregroundStyle(Theme.secondary)
                         .frame(width: 52, alignment: .leading)
                     Text("심박 \(Int(change.heartRate))").foregroundStyle(Theme.text)
+                    if change.isManual {
+                        Label("직접 넘김", systemImage: "forward.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondary)
+                    }
                     Spacer()
                     Text(change.bandRange).font(.body.bold().monospacedDigit()).foregroundStyle(Theme.music)
                 }
