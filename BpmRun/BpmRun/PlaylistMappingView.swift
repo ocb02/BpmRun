@@ -6,6 +6,7 @@ import SwiftUI
 struct PlaylistMappingView: View {
     @Environment(AppModel.self) private var model
     @State private var pickingIndex: Int?
+    @State private var confirmingReset = false
 
     /// 같은 곡이 자주 반복되지 않도록 권장하는 최소 곡 수.
     static let recommendedTrackCount = 20
@@ -23,10 +24,27 @@ struct PlaylistMappingView: View {
                 Text("직접 만든 플레이리스트만 연결할 수 있어요.")
             }
             .listRowBackground(Theme.card)
+
+            if model.mappedCount > 0 {
+                Section {
+                    Button("플레이리스트 연결 초기화", role: .destructive) {
+                        confirmingReset = true
+                    }
+                    .frame(minHeight: 44)
+                }
+                .listRowBackground(Theme.card)
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .navigationTitle("플레이리스트")
+        .confirmationDialog("모든 단계의 플레이리스트 연결을 해제할까요?",
+                            isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("연결 모두 해제", role: .destructive) { model.clearMappings() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("Spotify에 있는 플레이리스트는 지워지지 않아요.")
+        }
         .refreshable { await model.loadPlaylists() }
         .task { if model.myPlaylists.isEmpty { await model.loadPlaylists() } }
         .sheet(item: $pickingIndex) { index in

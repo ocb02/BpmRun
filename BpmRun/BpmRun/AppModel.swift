@@ -225,6 +225,16 @@ final class AppModel {
 
     func setMapping(_ choice: PlaylistChoice?, at index: Int) {
         mappings[index] = choice
+        saveMappings()
+    }
+
+    /// 모든 단계의 플레이리스트 연결을 해제한다. Spotify의 플레이리스트 자체는 건드리지 않는다.
+    func clearMappings() {
+        mappings = Array(repeating: nil, count: Self.bandCount)
+        saveMappings()
+    }
+
+    private func saveMappings() {
         if let data = try? JSONEncoder().encode(mappings) {
             defaults.set(data, forKey: Keys.mappings)
         }
