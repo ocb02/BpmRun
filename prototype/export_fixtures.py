@@ -41,6 +41,7 @@ def main() -> None:
         (sc.sudden_change(), FreeMode()),
         (sc.sudden_change(), Zone2HoldMode()),
         (sc.interval(), interval_mode),
+        (sc.staircase(), FreeMode()),
     ]
 
     written = set()

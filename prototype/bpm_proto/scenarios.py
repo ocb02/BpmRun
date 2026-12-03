@@ -1,4 +1,4 @@
-"""가짜 심박수 시나리오 4종.
+"""가짜 심박수 시나리오 5종.
 
 심박수 모델: 목표 심박수를 1차 지연(시정수 30초)으로 따라가고, 측정 잡음 ±2bpm을 더한 뒤 정수로 반올림한다.
 5초 간격 = 애플워치 운동 세션의 실제 수신 간격.
@@ -114,5 +114,14 @@ def interval(seed: int = 4) -> Scenario:
     return Scenario("interval", "인터벌 3분/2분 ×5", _simulate(target_at, cycle * INTERVAL_CYCLES - 5, 120, seed))
 
 
+# 계단식 상승: 2분마다 한 존씩 오른다. 12-03 실주(심박 127 → 169, 전환 0번)를 본떴다.
+STAIRCASE_SEGMENTS = [(0, 125), (60, 142), (180, 160), (300, 178)]  # Z2 → Z3 → Z4 → Z5
+
+
+def staircase(seed: int = 5) -> Scenario:
+    """Z2에서 시작해 Z3 → Z4 → Z5로 계속 오른다. 매 단계가 경계를 넘은 뒤 금방 따라와야 한다."""
+    return Scenario("staircase", "계단식 상승", _simulate(_piecewise(STAIRCASE_SEGMENTS), 600, 120, seed))
+
+
 def all_scenarios() -> list[Scenario]:
-    return [standard_run(), boundary_oscillation(), sudden_change(), interval()]
+    return [standard_run(), boundary_oscillation(), sudden_change(), interval(), staircase()]

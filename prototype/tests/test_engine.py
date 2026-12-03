@@ -63,8 +63,20 @@ class HysteresisTests(unittest.TestCase):
         ds = self.feed(e, 135, 305, 900)
         self.assertTrue(all(d.zone == 2 for d in ds))
 
-    def test_min_hold_blocks_early_switch(self):
+    def test_min_hold_is_off_by_default(self):
+        # 2026-12-03 3분 룰 삭제: 시작 직후에도 지속 조건(45초)만 채우면 바로 전환한다
+        self.assertEqual(self.params.min_hold_sec, 0)
         e = SelectionEngine(REF_CONFIG, self.params, self.bands, FreeMode())
+        self.feed(e, 145, 0, 30)
+        ds = self.feed(e, 160, 35, 300)
+        first = next(d for d in ds if d.did_switch)
+        self.assertEqual(first.zone, 4)
+        self.assertLess(first.t, 180)
+
+    def test_min_hold_blocks_early_switch_when_set(self):
+        # 되돌릴 때를 위해 남겨 둔 장치. 값을 주면 예전처럼 동작해야 한다
+        params = SelectionParams(min_hold_sec=180)
+        e = SelectionEngine(REF_CONFIG, params, self.bands, FreeMode())
         ds = self.feed(e, 145, 0, 400)
         self.assertEqual(ds[0].zone, 3)
         ds = self.feed(e, 160, 405, 900)  # 405초 시점에 Z4로 — 홀드는 이미 지남
@@ -73,7 +85,7 @@ class HysteresisTests(unittest.TestCase):
 
         ds = self.feed(e, 145, 905, 1300)
         down = next(d for d in ds if d.did_switch)
-        self.assertGreaterEqual(down.t - first.t, self.params.min_hold_sec)
+        self.assertGreaterEqual(down.t - first.t, params.min_hold_sec)
 
     def test_sensor_glitch_does_not_switch(self):
         # 20초 이하의 튀는 값(광학 센서 오류 수준)은 크기와 상관없이 전환하지 않는다.
@@ -112,6 +124,16 @@ class ScenarioCriteriaTests(unittest.TestCase):
     def test_interval_switches_on_schedule(self):
         for r in self.reports:
             self.assertTrue(r.interval_ok, r)
+
+    def test_staircase_follows_each_step_within_90s(self):
+        # 2026-12-03 3분 룰 삭제와 함께 추가. Z2 → Z5를 한 칸씩, 경계를 넘은 뒤 90초 안에
+        for r in self.reports:
+            self.assertTrue(r.staircase_ok, r)
+
+    def test_staircase_fails_with_old_3min_hold(self):
+        # 이 시나리오가 3분 룰의 영향을 실제로 잡아내는지 확인 (예전 값이면 늦게 따라간다)
+        old = SelectionParams(min_hold_sec=180)
+        self.assertFalse(all(evaluate(old, k).staircase_ok for k in SEEDS))
 
 
 class Zone2HoldDirectionTests(unittest.TestCase):

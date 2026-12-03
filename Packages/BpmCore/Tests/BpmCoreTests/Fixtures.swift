@@ -16,6 +16,7 @@ enum Fixtures {
         "sudden_change__free",
         "sudden_change__zone2_hold",
         "interval__interval",
+        "staircase__free",
     ]
 
     static func scenarioCSV(_ name: String) throws -> [HeartRateScenario.Point] {

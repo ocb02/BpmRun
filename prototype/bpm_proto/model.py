@@ -56,7 +56,9 @@ def default_cadence_multipliers() -> dict[int, float]:
 @dataclass
 class SelectionParams:
     smoothing_window_sec: float = 45.0
-    min_hold_sec: float = 180.0
+    # 존 전환 후 다시 전환하지 않는 시간. 0 = 끔 (2026-12-03 3분 룰 삭제, 전: 180).
+    # 오르내림 방지는 경계 여유값과 지속 조건이 맡는다. 코드는 남겨 숫자 하나로 되돌릴 수 있게 한다.
+    min_hold_sec: float = 0.0
     boundary_margin_bpm: float = 3.0
     sustain_sec: float = 45.0
     cadence_multipliers: dict[int, float] = field(default_factory=default_cadence_multipliers)

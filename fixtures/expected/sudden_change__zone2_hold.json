@@ -6,7 +6,7 @@
  },
  "params": {
   "smoothing_window_sec": 45.0,
-  "min_hold_sec": 180.0,
+  "min_hold_sec": 0.0,
   "boundary_margin_bpm": 3.0,
   "sustain_sec": 45.0,
   "cadence_multipliers": {
@@ -1122,210 +1122,210 @@
   },
   {
    "t": 670.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 126.55555555555556,
-   "band": "band1",
-   "did_switch": false
+   "band": "band2",
+   "did_switch": true
   },
   {
    "t": 675.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 126.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 680.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.88888888888889,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 685.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 690.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.33333333333333,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 695.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.11111111111111,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 700.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 705.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.55555555555556,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 710.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 715.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.33333333333333,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 720.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.33333333333333,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 725.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 730.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 735.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.33333333333333,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 740.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.44444444444444,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 745.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.55555555555556,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 750.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.55555555555556,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 755.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 760.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 765.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.88888888888889,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 770.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.0,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 775.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.11111111111111,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 780.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.11111111111111,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 785.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 125.11111111111111,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 790.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
    "t": 795.0,
-   "zone": 3,
+   "zone": 2,
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
-   "band": "band1",
+   "band": "band2",
    "did_switch": false
   },
   {
@@ -1334,7 +1334,7 @@
    "raw_zone": 2,
    "smoothed_hr": 124.77777777777777,
    "band": "band2",
-   "did_switch": true
+   "did_switch": false
   },
   {
    "t": 805.0,

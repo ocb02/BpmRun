@@ -12,7 +12,7 @@ python3 export_fixtures.py                   # ../fixtures/ 에 Swift 대조용 
 |---|---|
 | `bpm_proto/model.py` | 존·밴드·파라미터·모드 타입 |
 | `bpm_proto/engine.py` | `SelectionEngine` — 스무딩 → 존 → 히스테리시스 → 모드별 밴드 |
-| `bpm_proto/scenarios.py` | 가짜 심박수 시나리오 4종 (1차 지연 30초 + 잡음 ±2, 5초 간격) |
+| `bpm_proto/scenarios.py` | 가짜 심박수 시나리오 5종 — 계단식 상승은 2026-12-03 추가 (1차 지연 30초 + 잡음 ±2, 5초 간격) |
 | `bpm_proto/evaluate.py` | 통과 기준 계산 |
 
 Swift로 옮길 때 지킬 것: 반올림은 `round_half_up`(= Swift `.rounded()`), 이동평균 창은 `t > 현재 - 창` 샘플만 포함, 합은 샘플 순서대로.

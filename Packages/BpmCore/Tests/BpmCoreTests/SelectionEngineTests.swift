@@ -60,9 +60,19 @@ struct HysteresisTests {
         #expect(ds.allSatisfy { $0.zone == .z2 })
     }
 
-    @Test("최소 유지 시간 안에는 되돌아가지 않는다")
-    func minHoldBlocksEarlySwitch() {
-        let ds = runEngine(steady(145, 0, 400) + steady(160, 405, 900) + steady(145, 905, 1300), mode: .free)
+    @Test("최소 유지 시간은 기본으로 꺼져 있다 — 시작 직후에도 바로 전환 (2026-12-03 3분 룰 삭제)")
+    func minHoldIsOffByDefault() throws {
+        #expect(SelectionParams().minHoldSec == 0)
+        let ds = runEngine(steady(145, 0, 30) + steady(160, 35, 300), mode: .free)
+        let first = try #require(switches(ds).first)
+        #expect(first.zone == .z4)
+        #expect(first.elapsedSec < 180)
+    }
+
+    @Test("최소 유지 시간을 주면 그 안에는 되돌아가지 않는다 (되돌릴 때를 위해 남겨 둔 장치)")
+    func minHoldBlocksEarlySwitchWhenSet() {
+        let ds = runEngine(steady(145, 0, 400) + steady(160, 405, 900) + steady(145, 905, 1300), mode: .free,
+                           params: SelectionParams(minHoldSec: 180))
         let sw = switches(ds)
         #expect(ds[0].zone == .z3)
         #expect(sw.count == 2)
@@ -112,6 +122,19 @@ struct ScenarioCriteriaTests {
         #expect(hill.contains { $0.targetBand.lowBpm < z2Low })
         #expect(hill.allSatisfy { $0.targetBand.lowBpm <= z2Low })
         #expect(ds.last?.targetBand.lowBpm == z2Low)
+    }
+
+    @Test("계단식 상승 → 한 칸씩 끝까지, 경계를 넘은 뒤 90초 안에 전환 (2026-12-03 추가)")
+    func staircaseFollowsEachStep() throws {
+        let ds = runEngine(try Fixtures.scenarioCSV("staircase"), mode: .free)
+        let sw = switches(ds)
+        #expect(ds[0].zone == .z2)
+        #expect(sw.map(\.zone) == [.z3, .z4, .z5])
+        for d in sw {
+            // 스무딩 심박이 그 존 경계를 처음 넘은 시각부터
+            let crossed = try #require(ds.first { $0.rawZone >= d.zone }).elapsedSec
+            #expect(d.elapsedSec - crossed <= 90, "\(d.zone) 반응 \(d.elapsedSec - crossed)초")
+        }
     }
 
     @Test("인터벌 → 구간 경계에서 심박수를 기다리지 않고 바로 전환")

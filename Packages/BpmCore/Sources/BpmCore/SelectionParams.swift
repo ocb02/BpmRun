@@ -7,7 +7,9 @@ import Foundation
 public struct SelectionParams: Sendable, Equatable {
     /// 이동평균 창 (초).
     public var smoothingWindowSec: Int
-    /// 존 전환 후 다시 전환하지 않는 최소 시간 (초).
+    /// 존 전환 후 다시 전환하지 않는 최소 시간 (초). 0 = 끔.
+    /// 2026-12-03 3분 룰 삭제로 기본값 180 → 0. 오르내림 방지는 경계 여유값과 지속 조건이 맡는다.
+    /// 코드는 남겨 숫자 하나로 되돌릴 수 있게 한다. 근거: Obsidian `의사결정.md` 2026-12-03.
     public var minHoldSec: Int
     /// 존 경계를 이만큼 넘어야 전환을 인정 (bpm).
     public var boundaryMarginBpm: Double
@@ -18,7 +20,7 @@ public struct SelectionParams: Sendable, Equatable {
 
     public init(
         smoothingWindowSec: Int = 45,
-        minHoldSec: Int = 180,
+        minHoldSec: Int = 0,
         boundaryMarginBpm: Double = 3,
         sustainSec: Int = 45,
         cadenceMultipliers: [Zone: Double] = SelectionParams.defaultCadenceMultipliers
