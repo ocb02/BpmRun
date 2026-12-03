@@ -50,4 +50,10 @@ public protocol PlaybackController: AnyObject, Sendable {
     func state() async throws -> PlaybackState?
     /// 지금 곡을 건너뛰고 큐의 다음 곡으로. 발표 시연에서 곡 끝을 기다리지 않을 때 쓴다.
     func skipToNext() async throws
+    /// 이전 곡으로. 재생 서비스의 기본 동작을 따른다 (Spotify: 몇 초 지났으면 지금 곡을 처음부터).
+    func skipToPrevious() async throws
+    /// 음악 일시정지. 러닝 일시정지와는 따로 동작한다.
+    func pause() async throws
+    /// 멈춘 자리에서 다시 재생.
+    func resume() async throws
 }

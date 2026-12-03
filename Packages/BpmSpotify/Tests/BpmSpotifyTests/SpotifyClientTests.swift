@@ -96,6 +96,44 @@ struct SpotifyClientTests {
         #expect(stub.requests("POST /v1/me/player/next").count == 1)
     }
 
+    @Test("이전 곡: POST /me/player/previous")
+    func skipPrevious() async throws {
+        let stub = StubTransport()
+        stub.on("POST /v1/me/player/previous", .init(status: 204, body: ""))
+        let (client, _) = TestData.client(stub)
+        try await SpotifyPlaybackController(client: client).skipToPrevious()
+        #expect(stub.requests("POST /v1/me/player/previous").count == 1)
+    }
+
+    @Test("음악 일시정지: PUT /me/player/pause")
+    func pause() async throws {
+        let stub = StubTransport()
+        stub.on("PUT /v1/me/player/pause", .init(status: 204, body: ""))
+        let (client, _) = TestData.client(stub)
+        try await SpotifyPlaybackController(client: client).pause()
+        #expect(stub.requests("PUT /v1/me/player/pause").count == 1)
+    }
+
+    @Test("재개: 본문 없는 PUT /me/player/play — 컨텍스트·곡을 바꾸지 않는다")
+    func resume() async throws {
+        let stub = StubTransport()
+        stub.on("PUT /v1/me/player/play", .init(status: 204, body: ""))
+        let (client, _) = TestData.client(stub)
+        try await SpotifyPlaybackController(client: client).resume()
+        let request = try #require(stub.requests("PUT /v1/me/player/play").first)
+        #expect(request.httpBody == nil)
+    }
+
+    @Test("음악 조작 오류도 PlaybackError로 바꾼다: 기기 없음")
+    func controlErrors() async throws {
+        let stub = StubTransport()
+        stub.on("PUT /v1/me/player/pause", .init(status: 404, body: """
+            {"error":{"status":404,"message":"Player command failed: No active device found","reason":"NO_ACTIVE_DEVICE"}}
+            """))
+        let (client, _) = TestData.client(stub)
+        await #expect(throws: PlaybackError.noActiveDevice) { try await SpotifyPlaybackController(client: client).pause() }
+    }
+
     @Test("큐 추가: uri를 쿼리로 보낸다")
     func queue() async throws {
         let stub = StubTransport()

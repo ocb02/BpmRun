@@ -94,7 +94,8 @@ BpmRun/               ← Xcode 프로젝트 (Xcode 27.2로 생성)
 - `GET /audio-features`, `GET /audio-analysis`, `GET /recommendations`는
   **2024년 11월부터 신규 앱에 차단됐다 (403).** 호출 코드를 작성하지 말 것.
   곡 BPM은 사용자가 미리 만든 플레이리스트로 대체한다.
-- 사용 가능: `/me/player/play`, `/me/player/queue`, `/me/player`, `/me/player/shuffle`,
+- 사용 가능: `/me/player/play`(본문 없음 = 재개), `/me/player/queue`, `/me/player`, `/me/player/shuffle`,
+  `/me/player/next`, `/me/player/previous`, `/me/player/pause`,
   `/me/player/devices`, `/me/playlists`, `/playlists/{id}/items`, `/me`
 - 재생 제어는 Premium 계정 + 활성 기기 필요
 - `GET /me/player` 폴링은 5~10초 간격. 429 시 `Retry-After` 준수, 지수 백오프

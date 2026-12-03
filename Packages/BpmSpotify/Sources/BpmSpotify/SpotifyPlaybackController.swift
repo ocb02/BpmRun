@@ -47,6 +47,18 @@ public actor SpotifyPlaybackController: PlaybackController {
         try await mapErrors(nil) { try await client.skipToNext() }
     }
 
+    public func skipToPrevious() async throws {
+        try await mapErrors(nil) { try await client.skipToPrevious() }
+    }
+
+    public func pause() async throws {
+        try await mapErrors(nil) { try await client.pause() }
+    }
+
+    public func resume() async throws {
+        try await mapErrors(nil) { try await client.resume() }
+    }
+
     // MARK: - 덱
 
     func nextTrack(from playlistURI: String) async throws -> String {

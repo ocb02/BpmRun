@@ -12,6 +12,10 @@ import Foundation
 /// 4. 목표 밴드가 컨텍스트와 같으면 아무것도 하지 않는다 — 컨텍스트가 이어서 재생한다.
 /// 5. 이미 큐에 넣은 뒤 목표가 바뀌면 큐에서 뺄 수 없으므로, 그 곡이 나온 다음 곡부터 새 목표를 따른다.
 ///
+/// 사용자 조작 (워치 음악 페이지): 다음 곡은 항상 지금 목표 밴드의 곡이 나오게 한다(`skipForward`).
+/// 선곡 엔진의 구간 판단은 건드리지 않으므로 버튼을 눌러도 구간 전환이 빨라지지 않는다.
+/// 음악 일시정지 중에는 폴링이 예약하지 않는다 (재생 중이 아니면 판단하지 않음).
+///
 /// 오류: 레이트 리밋은 `Retry-After`와 지수 백오프 중 긴 쪽만큼 기다린다. 기기 없음·네트워크 오류는
 /// 상태로 알리고 다음 폴링에서 다시 시도한다. 앱을 죽이지 않는다.
 public actor PlaybackCoordinator {
@@ -71,6 +75,8 @@ public actor PlaybackCoordinator {
     private var handledTrackURI: String?
     /// `handledTrackURI` 곡 동안 실제로 큐에 넣었는지. 넣은 곡은 큐에서 뺄 수 없다.
     private var enqueuedForHandledTrack = false
+    /// 사용자가 이전 곡으로 돌아갔는데 큐에 예약한 곡이 아직 남아 있다. 돌아간 곡에서는 다시 예약하지 않는다.
+    private var queuedBeforePrevious = false
     private var consecutiveFailures = 0
     private var loop: Task<Void, Never>?
     private var statusHandler: (@Sendable (Status) -> Void)?
@@ -101,6 +107,7 @@ public actor PlaybackCoordinator {
         target = band
         handledTrackURI = nil
         enqueuedForHandledTrack = false
+        queuedBeforePrevious = false
         consecutiveFailures = 0
         do {
             try await controller.play(playlistURI: uri)
@@ -136,17 +143,31 @@ public actor PlaybackCoordinator {
             }
 
             var enqueued: String?
-            if let track = state.trackURI, track != handledTrackURI {
+            if let track = state.trackURI, track == handledTrackURI {
+                // 이전 곡 버튼이 지금 곡을 처음부터 다시 틀었다 → 예약 상태는 그대로 유효하다
+                queuedBeforePrevious = false
+            } else if let track = state.trackURI, queuedBeforePrevious {
+                // 이전 곡으로 돌아갔다. 예약해 둔 곡이 큐에 남아 있으니 이 곡이 끝나면 그 곡이 나온다
+                queuedBeforePrevious = false
+                handledTrackURI = track
+                enqueuedForHandledTrack = true
+            } else if let track = state.trackURI {
                 let needsQueue = state.contextURI != uri
-                if needsQueue {
-                    attemptedEnqueue = true
-                    try await controller.enqueueNext(fromPlaylist: uri)
-                    enqueued = target.id
-                }
-                // 큐에 넣는 데 성공했거나 넣을 필요가 없을 때만 이 곡을 처리 완료로 표시한다.
-                // 실패하면 다음 틱에서 다시 시도한다.
+                // 넣는 동안 사용자 조작이 같은 곡에 또 예약하지 않게 먼저 처리 완료로 표시한다.
+                // 실패하면 되돌려 다음 틱에서 다시 시도한다.
+                let before = (handledTrackURI, enqueuedForHandledTrack)
                 handledTrackURI = track
                 enqueuedForHandledTrack = needsQueue
+                if needsQueue {
+                    attemptedEnqueue = true
+                    do {
+                        try await controller.enqueueNext(fromPlaylist: uri)
+                    } catch {
+                        if handledTrackURI == track { (handledTrackURI, enqueuedForHandledTrack) = before }
+                        throw error
+                    }
+                    enqueued = target.id
+                }
             }
             status = .playing(trackName: state.trackName, targetBandID: target.id)
             return TickResult(status: status, enqueuedBandID: enqueued,
@@ -176,6 +197,85 @@ public actor PlaybackCoordinator {
             try await controller.skipToNext()
             handledTrackURI = nil
             enqueuedForHandledTrack = false
+            queuedBeforePrevious = false
+        } catch {
+            status = Self.status(for: error, retryAfter: settings.minBackoffSec)
+            throw error
+        }
+    }
+
+    // MARK: - 사용자 조작 (워치 음악 페이지)
+
+    /// 사용자가 누른 '다음 곡'. 항상 지금 목표 밴드(엔진이 확정한 구간)의 다른 곡이 나오게 한다.
+    /// - 목표 = 지금 컨텍스트 → 그냥 넘긴다 (컨텍스트의 다음 곡이 목표 밴드)
+    /// - 이 곡 동안 이미 목표 곡을 예약했다 → 그냥 넘긴다 (중복 예약 안 함)
+    /// - 아직 예약하지 못했다 → 목표 곡을 큐에 넣고 넘긴다. 큐 추가가 실패하면 넘기지 않는다
+    ///
+    /// 폴링 간격이 길 수 있어 지금 곡을 새로 읽고 판단한다.
+    /// - Returns: 이번에 큐에 넣은 밴드 ID. 그냥 넘겼으면 nil.
+    @discardableResult
+    public func skipForward() async throws -> String? {
+        guard let target, let uri = target.playlistURI else { throw PlaybackError.emptyPlaylist(uri: "") }
+        do {
+            guard let state = try await controller.state() else { throw PlaybackError.noActiveDevice }
+            let alreadyQueued = state.trackURI != nil && state.trackURI == handledTrackURI && enqueuedForHandledTrack
+            var enqueued: String?
+            if state.contextURI != uri && !alreadyQueued {
+                let before = (handledTrackURI, enqueuedForHandledTrack)
+                handledTrackURI = state.trackURI
+                enqueuedForHandledTrack = true
+                do {
+                    try await controller.enqueueNext(fromPlaylist: uri)
+                } catch {
+                    if handledTrackURI == state.trackURI { (handledTrackURI, enqueuedForHandledTrack) = before }
+                    throw error
+                }
+                enqueued = target.id
+            }
+            try await controller.skipToNext()
+            // 넘긴 곡은 새 곡이므로 다음 틱이 처음부터 다시 판단한다
+            handledTrackURI = nil
+            enqueuedForHandledTrack = false
+            queuedBeforePrevious = false
+            return enqueued
+        } catch {
+            status = Self.status(for: error, retryAfter: settings.minBackoffSec)
+            throw error
+        }
+    }
+
+    /// 사용자가 누른 '이전 곡'. 재생 서비스의 기본 동작을 따른다 (몇 초 지났으면 지금 곡을 처음부터).
+    /// 이미 예약해 둔 곡이 있으면 돌아간 곡에서 다시 예약하지 않는다.
+    public func skipToPrevious() async throws {
+        do {
+            var queued = false
+            if enqueuedForHandledTrack, let handledTrackURI {
+                // 예약이 지금 곡 몫인지 확인한다. 폴링이 아직 못 본 새 곡이면 큐는 이미 비었다
+                queued = try await controller.state()?.trackURI == handledTrackURI
+            }
+            try await controller.skipToPrevious()
+            queuedBeforePrevious = queued
+        } catch {
+            status = Self.status(for: error, retryAfter: settings.minBackoffSec)
+            throw error
+        }
+    }
+
+    /// 음악 일시정지. 러닝 일시정지와는 따로 동작한다. 멈춘 동안 폴링은 예약하지 않는다.
+    public func pause() async throws {
+        do {
+            try await controller.pause()
+            status = .paused
+        } catch {
+            status = Self.status(for: error, retryAfter: settings.minBackoffSec)
+            throw error
+        }
+    }
+
+    /// 멈춘 자리에서 다시 재생. 상태는 다음 틱에서 읽는다.
+    public func resume() async throws {
+        do {
+            try await controller.resume()
         } catch {
             status = Self.status(for: error, retryAfter: settings.minBackoffSec)
             throw error

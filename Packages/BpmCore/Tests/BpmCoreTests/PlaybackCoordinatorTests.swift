@@ -9,6 +9,9 @@ actor MockPlaybackController: PlaybackController {
         case enqueue(String)
         case state
         case skip
+        case previous
+        case pause
+        case resume
     }
 
     private(set) var calls: [Call] = []
@@ -34,6 +37,9 @@ actor MockPlaybackController: PlaybackController {
     }
 
     func skipToNext() async throws { calls.append(.skip) }
+    func skipToPrevious() async throws { calls.append(.previous) }
+    func pause() async throws { calls.append(.pause) }
+    func resume() async throws { calls.append(.resume) }
 
     var enqueues: [String] {
         calls.compactMap { if case let .enqueue(uri) = $0 { uri } else { nil } }
@@ -318,5 +324,151 @@ struct PlaybackCoordinatorTests {
         let enqueues = await mock.enqueues
         #expect(await mock.calls.first == .play("spotify:playlist:band2"))
         #expect(enqueues.contains("spotify:playlist:band4"))
+    }
+}
+
+@Suite("PlaybackCoordinator — 워치 음악 조작")
+struct PlaybackCoordinatorUserControlTests {
+    let slow = BpmBand(id: "band2", lowBpm: 162, highBpm: 166, playlistURI: "spotify:playlist:slow")
+    let fast = BpmBand(id: "band4", lowBpm: 173, highBpm: 177, playlistURI: "spotify:playlist:fast")
+
+    func playing(_ track: String, progress: Int = 30_000, context: String = "spotify:playlist:slow") -> PlaybackState {
+        PlaybackState(isPlaying: true, progressMs: progress, durationMs: 200_000, trackName: track,
+                      trackURI: "spotify:track:\(track)", contextURI: context)
+    }
+
+    /// 목표 = 컨텍스트로 시작해 "a"가 재생 중인 코디네이터.
+    func started() async throws -> (MockPlaybackController, PlaybackCoordinator) {
+        let mock = MockPlaybackController()
+        let coordinator = PlaybackCoordinator(controller: mock)
+        try await coordinator.begin(with: slow)
+        await mock.set(state: playing("a"))
+        return (mock, coordinator)
+    }
+
+    @Test("다음 곡: 목표 = 지금 플레이리스트면 그냥 넘긴다")
+    func skipWhenTargetIsContext() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.tick()
+        #expect(try await coordinator.skipForward() == nil)
+        #expect(await mock.enqueues.isEmpty)
+        #expect(await mock.calls.last == .skip)
+    }
+
+    @Test("다음 곡: 목표가 바뀌었고 이미 예약했으면 그냥 넘긴다 — 중복 예약 안 함")
+    func skipWhenAlreadyQueued() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+        #expect(try await coordinator.skipForward() == nil)
+        #expect(await mock.enqueues == ["spotify:playlist:fast"])
+        #expect(await mock.calls.last == .skip)
+    }
+
+    @Test("다음 곡: 목표가 바뀌었는데 아직 예약 못 했으면 큐에 넣고 넘긴다")
+    func skipEnqueuesWhenNotQueued() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.tick()             // 목표 = 컨텍스트 → 예약 없음
+        await coordinator.setTarget(fast)    // 다음 틱 전에 버튼
+        #expect(try await coordinator.skipForward() == "band4")
+        #expect(await mock.calls.suffix(2) == [.enqueue("spotify:playlist:fast"), .skip])
+    }
+
+    @Test("다음 곡: 폴링이 아직 못 본 새 곡이면 예전 예약을 믿지 않고 새로 예약한다")
+    func skipChecksFreshTrack() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        await coordinator.tick()                         // "a" 동안 fast 예약
+        await mock.set(state: playing("q"))              // 예약한 곡이 재생 중 (큐는 비었음)
+        #expect(try await coordinator.skipForward() == "band4")
+        #expect(await mock.enqueues == ["spotify:playlist:fast", "spotify:playlist:fast"])
+    }
+
+    @Test("다음 곡을 넘긴 뒤에도 자동 예약은 그대로: 새 곡에서 목표 곡을 한 번 예약한다")
+    func autoQueueAfterUserSkip() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        await coordinator.tick()
+        try await coordinator.skipForward()
+        await mock.set(state: playing("q"))              // 넘긴 뒤 나온 목표 곡 (컨텍스트는 그대로)
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+        #expect(await coordinator.tick().enqueuedBandID == nil)
+        #expect(await mock.enqueues.count == 2)
+    }
+
+    @Test("다음 곡: 큐 추가가 실패하면 넘기지 않고, 다음 틱이 다시 예약한다")
+    func skipEnqueueFailure() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        await mock.set(enqueueError: PlaybackError.rateLimited(retryAfterSec: nil))
+        await #expect(throws: PlaybackError.rateLimited(retryAfterSec: nil)) { try await coordinator.skipForward() }
+        #expect(!(await mock.calls.contains(.skip)))
+
+        await mock.set(enqueueError: nil)
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+
+    @Test("다음 곡: 활성 기기가 없으면 아무것도 하지 않는다")
+    func skipWithoutDevice() async throws {
+        let (mock, coordinator) = try await started()
+        await mock.set(state: nil)
+        await #expect(throws: PlaybackError.noActiveDevice) { try await coordinator.skipForward() }
+        #expect(!(await mock.calls.contains(.skip)))
+        #expect(await coordinator.status == .noActiveDevice)
+    }
+
+    @Test("이전 곡: 그냥 넘긴다. 예약이 없으면 돌아간 곡에서 평소대로 예약한다")
+    func previousWithoutQueue() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.tick()
+        try await coordinator.skipToPrevious()
+        #expect(await mock.calls.last == .previous)
+        await coordinator.setTarget(fast)
+        await mock.set(state: playing("z"))
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+
+    @Test("이전 곡: 예약한 곡이 큐에 남아 있으면 돌아간 곡에서 다시 예약하지 않는다")
+    func previousKeepsQueuedTrack() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        await coordinator.tick()                         // "a" 동안 fast 예약
+        try await coordinator.skipToPrevious()
+        await mock.set(state: playing("z"))              // 앞 곡으로 돌아감
+        #expect(await coordinator.tick().enqueuedBandID == nil)
+        await mock.set(state: playing("q"))              // 예약한 곡이 나옴 → 다음 곡을 다시 예약
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+        #expect(await mock.enqueues.count == 2)
+    }
+
+    @Test("이전 곡이 지금 곡을 처음부터 틀었으면 예약은 그대로 두고, 다음 새 곡에서 평소대로 예약한다")
+    func previousRestartsSameTrack() async throws {
+        let (mock, coordinator) = try await started()
+        await coordinator.setTarget(fast)
+        await coordinator.tick()
+        try await coordinator.skipToPrevious()
+        await mock.set(state: playing("a", progress: 0)) // 같은 곡 처음부터
+        #expect(await coordinator.tick().enqueuedBandID == nil)
+        await mock.set(state: playing("q"))
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
+    }
+
+    @Test("음악 일시정지·재개: 재생 제어에 그대로 전달하고, 멈춘 동안은 예약하지 않는다")
+    func pauseAndResume() async throws {
+        let (mock, coordinator) = try await started()
+        try await coordinator.pause()
+        #expect(await mock.calls.last == .pause)
+        #expect(await coordinator.status == .paused)
+
+        await coordinator.setTarget(fast)
+        await mock.set(state: PlaybackState(isPlaying: false, progressMs: 30_000, durationMs: 200_000, trackName: "a",
+                                            trackURI: "spotify:track:a", contextURI: "spotify:playlist:slow"))
+        #expect(await coordinator.tick().status == .paused)
+        #expect(await mock.enqueues.isEmpty)
+
+        try await coordinator.resume()
+        #expect(await mock.calls.last == .resume)
+        await mock.set(state: playing("a"))
+        #expect(await coordinator.tick().enqueuedBandID == "band4")
     }
 }

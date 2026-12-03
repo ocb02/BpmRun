@@ -246,6 +246,20 @@ public actor SpotifyClient {
         _ = try await send("POST", "me/player/next", query: Self.deviceQuery(deviceID))
     }
 
+    /// 이전 곡. Spotify는 몇 초 지났으면 지금 곡을 처음부터 다시 튼다.
+    public func skipToPrevious(deviceID: String? = nil) async throws {
+        _ = try await send("POST", "me/player/previous", query: Self.deviceQuery(deviceID))
+    }
+
+    public func pause(deviceID: String? = nil) async throws {
+        _ = try await send("PUT", "me/player/pause", query: Self.deviceQuery(deviceID))
+    }
+
+    /// 본문 없는 `PUT /me/player/play` = 멈춘 자리에서 재개 (컨텍스트·곡을 바꾸지 않는다).
+    public func resume(deviceID: String? = nil) async throws {
+        _ = try await send("PUT", "me/player/play", query: Self.deviceQuery(deviceID))
+    }
+
     // MARK: - 요청 공통
 
     /// 인증 헤더를 붙여 보낸다. 401이면 토큰을 한 번 갱신해 재시도한다.
