@@ -57,6 +57,19 @@ struct RunRecordTests {
         #expect(r.automaticSwitchCount == 1)
     }
 
+    @Test("5단계 이름: 낮은 BPM부터 워밍업 → 전력 질주, 모르는 id는 이름 없이 BPM 범위만")
+    func bandNames() {
+        #expect(bands.map(\.name) == ["워밍업", "가볍게", "기본 페이스", "빠르게", "전력 질주"])
+        #expect(bands.map(\.step) == [1, 2, 3, 4, 5])
+        #expect(zip(bands, bands.dropFirst()).allSatisfy { $0.highBpm < $1.lowBpm })
+        #expect(BpmBand.name(forID: "band3") == "기본 페이스")
+        #expect(BpmBand.name(forID: "band6") == nil)
+        #expect(BpmBand.name(forID: "custom") == nil)
+        let custom = BpmBand(id: "custom", lowBpm: 150, highBpm: 155)
+        #expect(custom.displayName == "150–155 BPM")
+        #expect(bands[2].displayName == "기본 페이스")
+    }
+
     @Test("저장한 기록을 그대로 불러온다")
     func saveAndLoad() throws {
         let store = makeStore()

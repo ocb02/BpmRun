@@ -39,7 +39,8 @@ final class WorkoutManager {
     private var coordinator: PlaybackCoordinator?
     private var pollTask: Task<Void, Never>?
     private var hasBegunPlayback = false
-    private var nowBand: BpmBand?
+    /// 지금 나오는 노래의 구간 (화면 표시용).
+    private(set) var nowBand: BpmBand?
     private var pendingBand: BpmBand?
     private var lastTrackURI: String?
     /// 이전 곡으로 돌아가는 동안 맡아 둔 예약 곡의 밴드. 돌아간 곡이 아니라 그다음 곡 몫이다.

@@ -39,10 +39,21 @@ struct PlaylistMappingView: View {
             pickingIndex = index
         } label: {
             HStack(spacing: 12) {
-                Text(band.rangeText)
-                    .font(Theme.number(20))
-                    .foregroundStyle(model.mappings[index] == nil ? Theme.secondary : Theme.text)
-                    .frame(width: 96, alignment: .leading)
+                // 구간 이름이 주인공, BPM 범위는 보조
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(band.name ?? band.rangeText)
+                        .font(.body.bold())
+                        .foregroundStyle(model.mappings[index] == nil ? Theme.secondary : Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if band.name != nil {
+                        Text("\(band.rangeText) BPM")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+                .frame(width: 104, alignment: .leading)
+                .accessibilityElement(children: .combine)
                 if let choice = model.mappings[index] {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(choice.name).foregroundStyle(Theme.tertiary).lineLimit(1)
@@ -85,7 +96,7 @@ struct PlaylistPicker: View {
                 } else if model.myPlaylists.isEmpty {
                     ContentUnavailableView("내 플레이리스트가 없어요",
                                            systemImage: "music.note.list",
-                                           description: Text("Spotify에서 \(band.rangeText) BPM 노래로 플레이리스트를 직접 만들어 주세요."))
+                                           description: Text("Spotify에서 \(band.rangeText) BPM 노래로 '\(band.displayName)' 플레이리스트를 직접 만들어 주세요."))
                 } else {
                     List {
                         ForEach(model.myPlaylists) { playlist in
@@ -124,7 +135,7 @@ struct PlaylistPicker: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background)
-            .navigationTitle("\(band.rangeText) BPM")
+            .navigationTitle(band.name.map { "\($0) · \(band.rangeText) BPM" } ?? "\(band.rangeText) BPM")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } }

@@ -125,8 +125,8 @@ private struct RunRecordDetail: View {
             if !record.switches.isEmpty {
                 list
                 Text(record.manualSkipCount > 0
-                     ? "오른쪽 숫자 = 바뀐 노래의 BPM · 직접 넘김 = 워치에서 다음 곡을 누른 곳 (\(record.manualSkipCount)곡)"
-                     : "오른쪽 숫자 = 바뀐 노래의 BPM")
+                     ? "오른쪽 = 바뀐 노래 구간과 BPM · 직접 넘김 = 워치에서 다음 곡을 누른 곳 (\(record.manualSkipCount)곡)"
+                     : "오른쪽 = 바뀐 노래 구간과 BPM")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
             }
@@ -191,7 +191,14 @@ private struct RunRecordDetail: View {
                             .foregroundStyle(Theme.secondary)
                     }
                     Spacer()
-                    Text(change.bandRange).font(.body.bold().monospacedDigit()).foregroundStyle(Theme.music)
+                    if let name = BpmBand.name(forID: change.bandID) {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(name).font(.body.bold()).foregroundStyle(Theme.music)
+                            Text(change.bandRange).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+                        }
+                    } else {
+                        Text(change.bandRange).font(.body.bold().monospacedDigit()).foregroundStyle(Theme.music)
+                    }
                 }
                 .padding(.vertical, 12)
                 .accessibilityElement(children: .combine)

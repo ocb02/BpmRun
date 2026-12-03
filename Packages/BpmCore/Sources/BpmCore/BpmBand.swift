@@ -60,6 +60,26 @@ extension BpmBand {
 
     /// 화면 표시용 "155–161".
     public var rangeText: String { "\(lowBpm)–\(highBpm)" }
+
+    /// 5단계 구간 이름, 낮은 BPM부터. 발표 자료와 같은 이름이다.
+    public static let stepNames = ["워밍업", "가볍게", "기본 페이스", "빠르게", "전력 질주"]
+
+    /// 단계 번호 1~5. 밴드 id("band1"…"band5", 낮은 BPM부터)에서 읽는다. 모르는 id면 nil.
+    public static func step(forID id: String) -> Int? {
+        guard id.hasPrefix("band"), let n = Int(id.dropFirst(4)), stepNames.indices.contains(n - 1) else { return nil }
+        return n
+    }
+
+    /// 단계 이름 ("기본 페이스"). 모르는 id면 nil → 화면은 BPM 범위만 보여준다.
+    /// 러닝 기록의 전환 지점처럼 id만 남은 곳에서도 쓴다.
+    public static func name(forID id: String) -> String? {
+        step(forID: id).map { stepNames[$0 - 1] }
+    }
+
+    public var step: Int? { Self.step(forID: id) }
+    public var name: String? { Self.name(forID: id) }
+    /// 이름이 있으면 이름, 없으면 "162–168 BPM".
+    public var displayName: String { name ?? "\(rangeText) BPM" }
 }
 
 extension Array where Element == BpmBand {

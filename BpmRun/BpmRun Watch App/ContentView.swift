@@ -114,14 +114,8 @@ struct RunView: View {
 
     private var musicBox: some View {
         let now = workout.nowPlaying
-        let range = now?.bandRange ?? workout.targetBand?.rangeText
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: "music.note").foregroundStyle(WatchTheme.music).accessibilityHidden(true)
-                Text(range.map { "\($0) BPM" } ?? "노래 고르는 중")
-                    .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(WatchTheme.music)
-            }
+            BandLabel(band: workout.nowBand ?? workout.targetBand)
             Text(subtitle(now))
                 .font(.caption2)
                 .foregroundStyle(WatchTheme.tertiary)
@@ -154,16 +148,10 @@ struct MusicView: View {
 
     var body: some View {
         let now = workout.nowPlaying
-        let range = now?.bandRange ?? workout.targetBand?.rangeText
         let enabled = workout.canControlMusic
         VStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: "music.note").foregroundStyle(WatchTheme.music).accessibilityHidden(true)
-                    Text(range.map { "\($0) BPM" } ?? "노래 고르는 중")
-                        .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(WatchTheme.music)
-                }
+                BandLabel(band: workout.nowBand ?? workout.targetBand)
                 Text(now?.title ?? (enabled ? "재생 준비 중" : "음악 없음"))
                     .font(.system(size: 17, weight: .semibold))
                     .lineLimit(2)
@@ -222,6 +210,35 @@ struct MusicView: View {
         .buttonStyle(.plain)
         .disabled(workout.isSkipping)
         .accessibilityLabel(label)
+    }
+}
+
+/// 지금 노래 구간: "♪ 기본 페이스 162–168". 이름이 주인공, BPM 범위는 보조.
+struct BandLabel: View {
+    let band: BpmBand?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "music.note").foregroundStyle(WatchTheme.music).accessibilityHidden(true)
+            if let band {
+                Text(band.name ?? "\(band.rangeText) BPM")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(WatchTheme.music)
+                if band.name != nil {
+                    Text(band.rangeText)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(WatchTheme.secondary)
+                }
+            } else {
+                Text("노래 고르는 중")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(WatchTheme.music)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(band.map { b in b.name.map { "\($0), \(b.rangeText) BPM" } ?? "\(b.rangeText) BPM" } ?? "노래 고르는 중")
     }
 }
 
