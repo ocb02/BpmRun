@@ -56,14 +56,15 @@ struct StartView: View {
     }
 }
 
-/// 러닝 중: 왼쪽으로 넘기면 일시정지·종료.
+/// 러닝 중: 러닝 화면 → 음악 조작 → 일시정지·종료 (왼쪽으로 넘긴다).
 struct RunPager: View {
     @State private var page = 0
 
     var body: some View {
         TabView(selection: $page) {
             RunView().tag(0)
-            ControlsView(onDone: { page = 0 }).tag(1)
+            MusicView().tag(1)
+            ControlsView(onDone: { page = 0 }).tag(2)
         }
         .tabViewStyle(.page)
     }
@@ -143,6 +144,84 @@ struct RunView: View {
         let s = Int(t)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
                          : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// 음악 조작: 지금 곡 + BPM 구간 + ⏮ ⏯ ⏭. 러닝 일시정지와는 따로 동작한다.
+/// 다음 곡은 항상 지금 목표 구간의 다른 곡이 나온다. 볼륨은 이어폰·아이폰으로 조절한다.
+struct MusicView: View {
+    @Environment(WorkoutManager.self) private var workout
+
+    var body: some View {
+        let now = workout.nowPlaying
+        let range = now?.bandRange ?? workout.targetBand?.rangeText
+        let enabled = workout.canControlMusic
+        VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Image(systemName: "music.note").foregroundStyle(WatchTheme.music).accessibilityHidden(true)
+                    Text(range.map { "\($0) BPM" } ?? "노래 고르는 중")
+                        .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(WatchTheme.music)
+                }
+                Text(now?.title ?? (enabled ? "재생 준비 중" : "음악 없음"))
+                    .font(.system(size: 17, weight: .semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                // 음악을 멈춘 건 ⏯ 버튼이 보여주므로 그때는 안내를 숨긴다
+                if let notice = now?.notice, workout.isMusicPlaying != false {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(WatchTheme.tertiary)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 6) {
+                sideButton("backward.fill", label: "이전 곡", action: workout.previousTrack)
+                playPauseButton
+                sideButton("forward.fill", label: "다음 곡", action: workout.nextTrack)
+            }
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.4)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private var playPauseButton: some View {
+        let playing = workout.isMusicPlaying ?? true
+        return Button(action: workout.toggleMusic) {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 26, weight: .bold))
+                .frame(width: 64, height: 64)
+                .foregroundStyle(WatchTheme.onAccent)
+                .background(WatchTheme.music, in: Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playing ? "음악 일시정지" : "음악 재생")
+    }
+
+    private func sideButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Group {
+                if workout.isSkipping {
+                    ProgressView().tint(WatchTheme.tertiary)
+                } else {
+                    Image(systemName: symbol).font(.system(size: 20, weight: .bold))
+                }
+            }
+            .frame(width: 52, height: 52)
+            .foregroundStyle(WatchTheme.tertiary)
+            .background(WatchTheme.card, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(workout.isSkipping)
+        .accessibilityLabel(label)
     }
 }
 

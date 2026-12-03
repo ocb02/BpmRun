@@ -20,6 +20,11 @@ final class WorkoutManager {
     private(set) var targetBand: BpmBand?
     private(set) var nowPlaying: NowPlaying?
     private(set) var errorMessage: String?
+    /// Spotify 음악이 재생 중인가 (음악 페이지 ⏯). 아직 모르면 nil.
+    /// 누르면 바로 바뀌고, 요청이 실패하면 되돌린다.
+    private(set) var isMusicPlaying: Bool?
+    /// 다음 곡·이전 곡 요청이 진행 중이다. 그동안 두 버튼을 잠가 중복 요청을 막는다.
+    private(set) var isSkipping = false
 
     let bridge: WatchBridge
     private let provider = WorkoutProvider()
@@ -37,6 +42,16 @@ final class WorkoutManager {
     private var nowBand: BpmBand?
     private var pendingBand: BpmBand?
     private var lastTrackURI: String?
+    /// 이전 곡으로 돌아가는 동안 맡아 둔 예약 곡의 밴드. 돌아간 곡이 아니라 그다음 곡 몫이다.
+    private var heldPendingBand: BpmBand?
+    /// 음악 조작 횟수. 조작 전에 시작한 폴링 결과로 ⏯ 상태를 덮어쓰지 않으려고 센다.
+    private var musicCommandCount = 0
+    /// 폴링 사이의 대기. 음악을 조작하면 깨워서 화면을 빨리 갱신한다.
+    private var pollSleep: Task<Void, Never>?
+    private var refreshRequested = false
+
+    /// 음악 조작 뒤 Spotify 상태가 바뀔 때까지 기다렸다가 읽는 시간.
+    private static let refreshDelaySec = 1.0
 
     /// 화면 표시용 심박수를 아이폰에 보내는 간격 (샘플 3개 ≈ 15초).
     private static let displayUpdateEvery = 3
@@ -84,6 +99,10 @@ final class WorkoutManager {
         nowBand = nil
         pendingBand = nil
         lastTrackURI = nil
+        heldPendingBand = nil
+        isMusicPlaying = nil
+        isSkipping = false
+        refreshRequested = false
         hasBegunPlayback = false
         sampleCount = 0
 
@@ -119,7 +138,11 @@ final class WorkoutManager {
         phase = .ending
         pollTask?.cancel()
         pollTask = nil
+        pollSleep?.cancel()
+        pollSleep = nil
         coordinator = nil
+        isMusicPlaying = nil
+        // 러닝을 끝내도 음악은 계속 재생된다 (Spotify를 멈추지 않는다)
         // 세션을 끝내면 운동 시간이 사라지므로 먼저 읽는다
         let activeDuration = provider.elapsedTime
         let meters = distanceMeters
@@ -159,15 +182,40 @@ final class WorkoutManager {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let coordinator = self?.coordinator else { return }
+                guard let coordinator = self?.coordinator, let commands = self?.musicCommandCount else { return }
                 let result = await coordinator.tick()
-                self?.apply(result)
-                try? await Task.sleep(for: .seconds(result.nextDelaySec))
+                guard !Task.isCancelled, let self else { return }
+                apply(result, updatesMusicState: commands == musicCommandCount)
+                await waitForNextPoll(result.nextDelaySec)
             }
         }
     }
 
-    private func apply(_ result: PlaybackCoordinator.TickResult) {
+    /// 다음 폴링까지 쉰다. 그사이 음악을 조작하면(`pollSoon`) 일찍 깨어나 잠깐 뒤에 읽는다.
+    private func waitForNextPoll(_ seconds: Double) async {
+        var delay = refreshRequested ? Self.refreshDelaySec : seconds
+        refreshRequested = false
+        while !Task.isCancelled {
+            let sleep = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
+            pollSleep = sleep
+            await sleep.value
+            pollSleep = nil
+            guard refreshRequested else { return }
+            refreshRequested = false
+            delay = Self.refreshDelaySec
+        }
+    }
+
+    /// 음악 조작 직후: 적응형 폴링이 최대 30초 쉬므로 깨워서 바뀐 곡을 곧바로 화면에 반영한다.
+    private func pollSoon() {
+        refreshRequested = true
+        pollSleep?.cancel()
+    }
+
+    private func apply(_ result: PlaybackCoordinator.TickResult, updatesMusicState: Bool = true) {
+        if updatesMusicState, let state = result.state {
+            isMusicPlaying = state.isPlaying
+        }
         // 곡이 바뀌었으면 먼저 지금 곡의 밴드를 정한다. 이번 틱에 예약한 곡은 그다음 곡 몫이다
         if let state = result.state, let track = state.trackURI, track != lastTrackURI {
             if lastTrackURI != nil {
@@ -175,6 +223,11 @@ final class WorkoutManager {
             }
             pendingBand = nil
             lastTrackURI = track
+        }
+        // 이전 곡 버튼 뒤: 돌아간 곡(또는 처음부터 다시 튼 지금 곡)을 확인했으니 맡아 둔 예약을 되돌린다
+        if updatesMusicState, result.state?.trackURI != nil, let held = heldPendingBand {
+            pendingBand = held
+            heldPendingBand = nil
         }
         if let id = result.enqueuedBandID {
             pendingBand = bands.first { $0.id == id }
@@ -190,6 +243,81 @@ final class WorkoutManager {
         if phase == .running || phase == .paused {
             bridge.send(.nowPlaying(now))
         }
+    }
+
+    // MARK: - 음악 조작 (음악 페이지)
+
+    /// Spotify 재생을 시작한 뒤에만 조작할 수 있다.
+    var canControlMusic: Bool { coordinator != nil && hasBegunPlayback }
+
+    /// 음악 재생·일시정지. 러닝 일시정지와는 따로 동작한다. 화면은 누르는 즉시 바뀐다.
+    func toggleMusic() {
+        guard canControlMusic, let coordinator else { return }
+        let wasPlaying = isMusicPlaying ?? true
+        isMusicPlaying = !wasPlaying
+        musicCommandCount += 1
+        Task {
+            do {
+                if wasPlaying {
+                    try await coordinator.pause()
+                } else {
+                    try await coordinator.resume()
+                }
+            } catch {
+                isMusicPlaying = wasPlaying
+                await showNotice(for: coordinator)
+            }
+            pollSoon()
+        }
+    }
+
+    /// 다음 곡: 항상 지금 목표 구간의 다른 곡. 선곡 엔진의 구간 판단은 바꾸지 않는다.
+    func nextTrack() {
+        guard canControlMusic, !isSkipping, let coordinator else { return }
+        isSkipping = true
+        musicCommandCount += 1
+        Task {
+            do {
+                let enqueuedBandID = try await coordinator.skipForward()
+                if let enqueuedBandID {
+                    pendingBand = bands.first { $0.id == enqueuedBandID }
+                }
+                if let targetBand {
+                    record?.appendManualSkip(band: targetBand)
+                }
+                isMusicPlaying = true
+            } catch {
+                await showNotice(for: coordinator)
+            }
+            isSkipping = false
+            pollSoon()
+        }
+    }
+
+    /// 이전 곡: Spotify 기본 동작 (몇 초 지났으면 지금 곡을 처음부터).
+    func previousTrack() {
+        guard canControlMusic, !isSkipping, let coordinator else { return }
+        isSkipping = true
+        musicCommandCount += 1
+        Task {
+            do {
+                try await coordinator.skipToPrevious()
+                // 예약해 둔 곡은 큐에 남아 돌아간 곡 다음에 나온다
+                if pendingBand != nil {
+                    heldPendingBand = pendingBand
+                    pendingBand = nil
+                }
+                isMusicPlaying = true
+            } catch {
+                await showNotice(for: coordinator)
+            }
+            isSkipping = false
+            pollSoon()
+        }
+    }
+
+    private func showNotice(for coordinator: PlaybackCoordinator) async {
+        setNowPlaying(title: nowPlaying?.title, notice: Self.notice(for: await coordinator.status))
     }
 
     private static func notice(for status: PlaybackCoordinator.Status) -> String? {
@@ -239,6 +367,7 @@ final class WorkoutManager {
             do {
                 try await coordinator.begin(with: band)
                 nowBand = band
+                isMusicPlaying = true
                 setNowPlaying(title: nil, notice: nil)
                 startPolling()
             } catch {
