@@ -14,3 +14,11 @@ __pycache__/
 
 # 아이폰 앱 Client ID (scripts/generate-secrets.sh 가 생성)
 BpmRun/BpmRun/Secrets.swift
+
+# 발표·시연 자료 (음원 저작권, 대용량 영상 — 저장소에 올리지 않음)
+시연 영상/
+Claude outputs/
+*.pdf
+*.mp4
+*.m4a
+*.fcpbundle/
